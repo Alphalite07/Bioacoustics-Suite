@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/hero_banner.jpg" alt="Bioacoustics Suite Banner — Hydrophone Waveforms, Dolphin Clicks, Spectrograms & AI Detection" width="100%" />
+<img src="docs/images/hero_workbench.png" alt="Bioacoustics Suite Dark Studio Workbench — 96 kHz Native Spectrogram, Whistle Contours & Click Telemetry" width="100%" />
 
 # Bioacoustics Suite
 
@@ -38,7 +38,7 @@ Bioacoustics researchers normally have to juggle **5 separate tools**: MATLAB fo
 ## Upload Audio Once — Analyze Everything
 
 <div align="center">
-  <img src="docs/images/pipeline_workflow.jpg" alt="5-Stage Bioacoustics Pipeline: Upload -> Spectrogram -> Acoustic Peaks -> AI Detection -> Export" width="96%" />
+  <img src="docs/images/pipeline_architecture.svg" alt="PAMGuard-Style 5-Stage Data Model · Single Audio Upload Architecture" width="100%" />
 </div>
 
 Instead of forcing you to upload the same file over and over across different windows, Bioacoustics Suite uses a **PAMGuard-style 5-stage Data Model (`PipelineTab`)** backed by a shared session cache:
@@ -49,6 +49,10 @@ Instead of forcing you to upload the same file over and over across different wi
    - `Delphinid (20–80 kHz)` · `NBHF Porpoise (>100 kHz)` · `Sperm Whale (<15 kHz)`
 4. **Forensics & Neural Model Mapping** — Praat (`F0`, Jitter, Shimmer, HNR, `F1–F3`), Audio Slicer, and PyTorch spectrogram classification (`ResNet-18`, `ConvNeXt-Tiny`, `EfficientNet-B0`, `MobileNetV3`, `ResNet-50`).
 5. **APLOSE Review & Exports** — auto-import AI detections into APLOSE verification boxes, inspect results across every tab immediately, and export **Raven Pro (`.txt`)**, **Praat (`.TextGrid`)**, **`.ltsa.npz`**, **`*_omni.npz`**, and **CSV** tables.
+
+<div align="center">
+  <img src="docs/images/dolphin_telemetry.png" alt="Real-Signal Telemetry: Inter-Click Interval Dynamics, Signature Whistle Contours & 1/3-Octave Band Energy" width="100%" />
+</div>
 
 ---
 
