@@ -34,7 +34,7 @@ ETHOGRAM_BADGES = {
 MODELS_DIR = "models"
 ACOUSTIC_MODEL_PATH = os.path.join(MODELS_DIR, "bioacoustics_classifier.pth")
 BEHAVIOR_MODEL_PATH = os.path.join(MODELS_DIR, "behavior_lstm.pth")
-DEFAULT_VISION_MODEL = "yolov8n.pt"
+DEFAULT_VISION_MODEL = "yolo26n.pt"
 
 SEQUENCE_LENGTH = 30
 DEFAULT_SAMPLE_RATE = 22050

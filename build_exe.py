@@ -47,6 +47,8 @@ def main() -> None:
         "soundfile",
         "--collect-all",
         "webview",
+        "--collect-all",
+        "torchvision",
         "--collect-data",
         "ultralytics",
         "--collect-submodules",

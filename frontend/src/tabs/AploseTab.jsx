@@ -41,6 +41,8 @@ export default function AploseTab({
   taxonId = 'universal',
   handoff = null,
   sharedFile = null,
+  cachedData = null,
+  onCacheUpdate = null,
   onFileChange = null,
   onRefreshStatus,
 }) {
@@ -65,7 +67,7 @@ export default function AploseTab({
   const [cropping, setCropping] = useState(false)
   const [error, setError] = useState('')
   const [infoMsg, setInfoMsg] = useState('')
-  const [specData, setSpecData] = useState(null)
+  const [specData, setSpecData] = useState(cachedData || null)
   const [annotations, setAnnotations] = useState([])
   const [agreement, setAgreement] = useState(null)
   const [playTime, setPlayTime] = useState(null)
@@ -138,6 +140,7 @@ export default function AploseTab({
         const json = await res.json()
         if (!res.ok) throw new Error(json.detail || 'Spectrogram failed')
         setSpecData(json)
+        onCacheUpdate?.(json)
         setBoxStart(0)
         setBoxEnd(Number(Math.min(1.0, json.duration_sec || 1.0).toFixed(3)))
         setBoxFmin(json.fmin_hz || 0)
@@ -160,8 +163,18 @@ export default function AploseTab({
   }, [handoff?.nonce])
 
   useEffect(() => {
-    if (!file && sharedFile) setFile(sharedFile)
-  }, [sharedFile, file])
+    if (sharedFile) setFile(sharedFile)
+  }, [sharedFile])
+
+  useEffect(() => {
+    if (cachedData) {
+      setSpecData(cachedData)
+      setBoxStart(0)
+      setBoxEnd(Number(Math.min(1.0, cachedData.duration_sec || 1.0).toFixed(3)))
+      setBoxFmin(cachedData.fmin_hz || 0)
+      setBoxFmax(cachedData.fmax_hz || Math.round((cachedData.sample_rate || 44100) / 2))
+    }
+  }, [cachedData])
 
   const handleComputeSpec = (e) => {
     e?.preventDefault()

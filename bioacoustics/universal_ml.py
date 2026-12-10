@@ -31,7 +31,7 @@ from torchvision import datasets, models, transforms
 from .audio import audio_to_pil_spectrogram
 from .config import MODELS_DIR, get_device
 from .dataset import compile_image_dataset
-from .models import pil_to_base64
+from .models import build_image_backbone, pil_to_base64
 from .taxa import get_taxon_profile
 
 RAW_PHOTOS_DIR = "raw_photos"
@@ -66,10 +66,12 @@ class VisualPredictor:
         self,
         model_path: str = VISUAL_MODEL_PATH,
         raw_photos_dir: str = RAW_PHOTOS_DIR,
+        backbone: str = "resnet18",
         device: Optional[torch.device] = None,
     ):
         self.model_path = model_path
         self.raw_photos_dir = raw_photos_dir
+        self.backbone = backbone
         self.device = device or get_device()
         self.transform = transforms.Compose(
             [
@@ -91,21 +93,20 @@ class VisualPredictor:
             ckpt = torch.load(self.model_path, map_location=self.device, weights_only=True)
             state = ckpt["state_dict"]
             self.classes = list(ckpt.get("classes", self.classes))
-            model = models.resnet18(weights=None)
-            model.fc = nn.Linear(model.fc.in_features, max(1, len(self.classes)))
+            self.backbone = ckpt.get("backbone", "resnet18")
+            model, extractor = build_image_backbone(
+                self.backbone, num_classes=max(1, len(self.classes)), pretrained=False
+            )
             model.load_state_dict(state)
             self.is_trained = True
         else:
-            try:
-                model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
-            except Exception:
-                model = models.resnet18(weights=None)
-            model.fc = nn.Linear(model.fc.in_features, max(1, len(self.classes)))
+            model, extractor = build_image_backbone(
+                self.backbone, num_classes=max(1, len(self.classes)), pretrained=True
+            )
             self.is_trained = False
 
-        model = model.to(self.device).eval()
-        self.model = model
-        self.extractor = nn.Sequential(*list(model.children())[:-1]).to(self.device).eval()
+        self.model = model.to(self.device).eval()
+        self.extractor = extractor.to(self.device).eval()
 
     def extract_features(self, img: Image.Image) -> np.ndarray:
         assert self.extractor is not None
@@ -213,6 +214,7 @@ def train_visual_model(
     raw_photos_dir: str = RAW_PHOTOS_DIR,
     data_dir: str = "dataset_visual",
     model_path: str = VISUAL_MODEL_PATH,
+    backbone: str = "resnet18",
     epochs: int = 10,
     lr: float = 5e-4,
     val_ratio: float = 0.2,
@@ -269,11 +271,7 @@ def train_visual_model(
     class_names = image_datasets["train"].classes
 
     device = get_device()
-    try:
-        model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
-    except Exception:
-        model = models.resnet18(weights=None)
-    model.fc = nn.Linear(model.fc.in_features, len(class_names))
+    model, _ = build_image_backbone(backbone=backbone, num_classes=len(class_names), pretrained=True)
     model = model.to(device)
 
     criterion = nn.CrossEntropyLoss()
@@ -348,9 +346,10 @@ def train_visual_model(
         "macro_f1": round(float(np.mean(f1s)) if f1s else 0.0, 3),
     }
 
-    torch.save({"state_dict": model.state_dict(), "classes": class_names, "evaluation": evaluation}, model_path)
+    torch.save({"state_dict": model.state_dict(), "classes": class_names, "backbone": backbone, "evaluation": evaluation}, model_path)
     return {
         "model_path": model_path,
+        "backbone": backbone,
         "classes": class_names,
         "dataset_sizes": sizes,
         "best_val_acc": round(best_val_acc, 4) if has_val else None,

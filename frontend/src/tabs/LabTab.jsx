@@ -22,6 +22,7 @@ export default function LabTab({ taxonId, status, onRefreshStatus }) {
   const [uploadMsg, setUploadMsg] = useState('')
   const [epochs, setEpochs] = useState(12)
   const [lr, setLr] = useState(0.0005)
+  const [acousticBackbone, setAcousticBackbone] = useState('resnet18')
   const [behEpochs, setBehEpochs] = useState(150)
   const [trainState, setTrainState] = useState(null)
   const [error, setError] = useState('')
@@ -31,6 +32,7 @@ export default function LabTab({ taxonId, status, onRefreshStatus }) {
   const [photoFiles, setPhotoFiles] = useState([])
   const [photoMsg, setPhotoMsg] = useState('')
   const [visualEpochs, setVisualEpochs] = useState(8)
+  const [visualBackbone, setVisualBackbone] = useState('resnet18')
   const [testPhoto, setTestPhoto] = useState(null)
   const [testPhotoRes, setTestPhotoRes] = useState(null)
 
@@ -173,7 +175,7 @@ export default function LabTab({ taxonId, status, onRefreshStatus }) {
     const res = await fetch('/api/train/acoustic', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ taxon_id: taxonId, epochs, lr, val_ratio: 0.2 }),
+      body: JSON.stringify({ taxon_id: taxonId, epochs, lr, val_ratio: 0.2, backbone: acousticBackbone }),
     })
     if (!res.ok) {
       const j = await res.json()
@@ -224,7 +226,7 @@ export default function LabTab({ taxonId, status, onRefreshStatus }) {
     const res = await fetch('/api/ml/visual/train', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ epochs: visualEpochs, lr: 0.0005, val_ratio: 0.2 }),
+      body: JSON.stringify({ epochs: visualEpochs, lr: 0.0005, val_ratio: 0.2, backbone: visualBackbone }),
     })
     if (!res.ok) {
       const j = await res.json()
@@ -510,13 +512,21 @@ export default function LabTab({ taxonId, status, onRefreshStatus }) {
 
           <div className="panel p-4 space-y-4">
             <div className="border-b border-zinc-100 pb-2.5">
-              <div className="text-xs font-semibold text-zinc-900">2. Train Acoustic ResNet-18 ({taxonId})</div>
+              <div className="text-xs font-semibold text-zinc-900">2. Train Acoustic Vision Backbone ({taxonId})</div>
               <div className="text-[11px] text-zinc-500">
                 Saves <code className="font-mono">{status?.models?.acoustic_resnet?.path}</code> and computes Confusion Matrix.
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-3 gap-3 text-xs">
+              <label className="block">
+                <span className="mb-1 block text-zinc-500">Backbone</span>
+                <select value={acousticBackbone} onChange={(e) => setAcousticBackbone(e.target.value)} className="input-field w-full font-mono">
+                  {(status?.models?.supported_backbones || ['resnet18', 'convnext_tiny', 'efficientnet_b0', 'mobilenet_v3_large', 'resnet50']).map((b) => (
+                    <option key={b} value={b}>{b}</option>
+                  ))}
+                </select>
+              </label>
               <label className="block">
                 <span className="mb-1 block text-zinc-500">Epochs</span>
                 <input type="number" min="1" max="100" value={epochs} onChange={(e) => setEpochs(Number(e.target.value))} className="input-field w-full font-mono" />
@@ -531,7 +541,7 @@ export default function LabTab({ taxonId, status, onRefreshStatus }) {
               <span className="font-mono text-[11px] text-zinc-600">{acJob?.message || 'Ready'}</span>
               <button type="button" onClick={startAcousticTraining} disabled={acJob?.status === 'running' || classes.length === 0} className="btn-primary">
                 {acJob?.status === 'running' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Train ResNet-18
+                Train {acousticBackbone}
               </button>
             </div>
 
@@ -621,8 +631,14 @@ export default function LabTab({ taxonId, status, onRefreshStatus }) {
               {photoMsg && <p className="text-emerald-700">{photoMsg}</p>}
             </form>
 
-            <div className="flex items-center justify-between border-t border-zinc-100 pt-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3 text-xs">
               <div className="flex items-center gap-2">
+                <span className="text-zinc-500">Backbone</span>
+                <select value={visualBackbone} onChange={(e) => setVisualBackbone(e.target.value)} className="input-field font-mono">
+                  {(status?.models?.supported_backbones || ['resnet18', 'convnext_tiny', 'efficientnet_b0', 'mobilenet_v3_large', 'resnet50']).map((b) => (
+                    <option key={b} value={b}>{b}</option>
+                  ))}
+                </select>
                 <span className="text-zinc-500">Epochs</span>
                 <input type="number" min="1" max="50" value={visualEpochs} onChange={(e) => setVisualEpochs(Number(e.target.value))} className="input-field w-16 font-mono" />
               </div>

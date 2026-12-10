@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react'
-import { Activity, ArrowRight, Database, FileAudio, Loader2, Play, Radio, ShieldCheck, Sparkles, Tag, Video, Waves } from 'lucide-react'
+import { Activity, ArrowRight, Database, FileAudio, GitBranch, Loader2, Play, Radio, ShieldCheck, Sparkles, Tag, Video, Waves } from 'lucide-react'
 
 export default function OverviewTab({
   status,
   mlStatus,
   activeFile,
+  pipelineRunning = false,
+  onRunPipeline = null,
   onLoadDemo,
   onNavigate,
   onUploadGlobal,
@@ -29,6 +31,12 @@ export default function OverviewTab({
   }
 
   const cards = [
+    {
+      id: 'pipeline',
+      title: 'Data Model & Pipeline',
+      desc: 'PAMGuard-style 5-stage visual wiring (Acquisition → Conditioning → Detectors & Click Rules → Backbones → APLOSE).',
+      icon: GitBranch,
+    },
     {
       id: 'ltsa',
       title: 'Triton LTSA & Logger',
@@ -98,6 +106,17 @@ export default function OverviewTab({
                 }}
               />
             </label>
+            {activeFile && onRunPipeline && (
+              <button
+                type="button"
+                onClick={() => onRunPipeline()}
+                disabled={pipelineRunning}
+                className="btn-secondary"
+              >
+                {pipelineRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                {pipelineRunning ? 'Analyzing...' : 'Run Full Suite'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => triggerDemo('hydrophone')}

@@ -23,7 +23,7 @@ from .config import (
     get_device,
     get_model_path_for_taxon,
 )
-from .models import BehaviorLSTM
+from .models import BehaviorLSTM, build_image_backbone
 from .taxa import get_taxon_profile
 
 
@@ -132,12 +132,13 @@ def train_acoustic_model(
     data_dir: str = "dataset",
     model_path: Optional[str] = None,
     taxon_id: str = "universal",
+    backbone: str = "resnet18",
     epochs: int = 12,
     lr: float = 5e-4,
     batch_size: int = 8,
     progress_cb: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> dict[str, Any]:
-    """Train ResNet-18 acoustic spectrogram classifier and export checkpoint with class metadata."""
+    """Train acoustic spectrogram classifier (ResNet-18 / ConvNeXt-Tiny / EfficientNet-B0 / MobileNetV3) and export checkpoint."""
     profile = get_taxon_profile(taxon_id)
     out_model_path = model_path or get_model_path_for_taxon(profile.id)
     os.makedirs(os.path.dirname(out_model_path) or ".", exist_ok=True)
@@ -186,11 +187,7 @@ def train_acoustic_model(
     class_names = image_datasets["train"].classes
 
     device = get_device()
-    try:
-        model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
-    except Exception:
-        model = models.resnet18(weights=None)
-    model.fc = nn.Linear(model.fc.in_features, len(class_names))
+    model, _ = build_image_backbone(backbone=backbone, num_classes=len(class_names), pretrained=True)
     model = model.to(device)
 
     criterion = nn.CrossEntropyLoss()
@@ -283,6 +280,7 @@ def train_acoustic_model(
     checkpoint = {
         "state_dict": model.state_dict(),
         "classes": class_names,
+        "backbone": backbone,
         "taxon": profile.id,
         "fmin": profile.fmin,
         "fmax": profile.fmax,
@@ -296,6 +294,7 @@ def train_acoustic_model(
     return {
         "model_path": out_model_path,
         "taxon": profile.id,
+        "backbone": backbone,
         "classes": class_names,
         "dataset_sizes": dataset_sizes,
         "device": device.type,

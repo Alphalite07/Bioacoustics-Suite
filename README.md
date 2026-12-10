@@ -10,12 +10,12 @@ Upload your own hydrophone or field recordings, define custom acoustic classes (
 
 ```mermaid
 flowchart LR
-    A[Hydrophone / Field Audio<br/>44.1 – 500 kHz WAV / FLAC] --> B[Native-Rate Loader<br/>sr=None preserved]
-    B --> C[Dolphin DSP Engine<br/>TKEO Clicks · ICI · Whistles · ACI]
-    B --> D[Acoustic & Praat Forensics<br/>F0 · HNR · Intensity · F1-F3 · .NPZ]
-    B --> E[Slicer & Classifier<br/>ResNet-18 · Zero-Shot MSE · 3D PCA]
+    A[Hydrophone / Field Audio<br/>44.1 – 500 kHz WAV / FLAC] --> B[Upload Once & Unified Pipeline<br/>5-Stage PAMGuard Data Model]
+    B --> C[Dolphin DSP Engine<br/>TKEO Clicks · Rules · Whistles · GPL]
+    B --> D[Triton LTSA + Praat Forensics<br/>F0 · HNR · F1-F3 · .NPZ]
+    B --> E[Slicer & Neural Classifier<br/>ResNet/ConvNeXt/EfficientNet · 3D PCA]
     F[Live Mic / Hydrophone] -->|WebSocket PCM| E
-    G[Field / Aerial Video] --> H[Kinematic Sentinel<br/>YOLO + ByteTrack · 2D Trajectory]
+    G[Field / Aerial Video] --> H[Kinematic Sentinel<br/>YOLO26 / YOLO11 / YOLOv8 + ByteTrack]
 
     C --> I[Raven Pro .TXT · Clicks CSV · Whistles CSV · Time-Expanded Audio]
     D --> J[Omni .NPZ Archive · Forensic Report .TXT]
@@ -57,7 +57,13 @@ flowchart TD
 
 ---
 
-## Workspace Guide (9 Interactive Tabs)
+## Workspace Guide (Interactive Modules)
+
+### 0. Data Model & Unified Pipeline (`PipelineTab`)
+PAMGuard-inspired 5-stage module wiring & single-upload session cache:
+- **Upload Audio Once**: Load any recording in the persistent top bar or Overview/Pipeline and analyze it across all enabled tabs in one request (`POST /api/pipeline/run`) without re-uploading.
+- **Click Classifier Band Rules**: Annotate & filter detections into `Delphinid (20-80 kHz)`, `NBHF Porpoise (>100 kHz)`, or `Sperm Whale (<15 kHz)`.
+- **Configurable Neural Backbones**: Choose between `resnet18`, `convnext_tiny`, `efficientnet_b0`, `mobilenet_v3_large`, and `resnet50` for acoustic spectrograms and dorsal-fin/wildlife photo ID, plus `yolo26n.pt`, `yolo26n-pose.pt`, `yolo11n.pt`, and `yolov8n.pt` in **Kinematic Sentinel**.
 
 ### 1. Dolphin Lab (`DolphinTab`)
 Built specifically for cetacean hydrophone analysis:
@@ -96,7 +102,7 @@ Lightweight Python implementation of **OSmOSE APLOSE** collaborative spectrogram
 - Streams live microphone or hydrophone interface audio over WebSocket (`/ws/radar`) with real-time oscilloscope, dBFS meter, peak frequency readout, and auto-triggered vocalization detection.
 
 ### 8. Kinematic & Spatial Sentinel (`SentinelTab`)
-- Upload video to track birds, marine mammals, or wildlife using `yolov8n.pt` or any custom `.pt` YOLO weights you upload (`Upload .pt`).
+- Upload video to track birds, marine mammals, or wildlife using `yolo26n.pt` (latest), `yolo26n-pose.pt`, `yolo11n.pt`, `yolov8n.pt`, or any custom `.pt` YOLO weights you upload (`Upload .pt`).
 - Outputs browser-playable annotated H.264 MP4 video, **2D spatial movement trajectories**, **locomotion velocity breakdowns**, and `.npy` coordinate matrices.
 
 ### 9. Models & Data (`LabTab`)
@@ -191,9 +197,10 @@ Bioacoustics-Suite/
 │   ├── aplose.py        # OSmOSE APLOSE annotation, verification, active learning, CSV/Raven export & cropper
 │   ├── audio.py         # Native-sr spectrograms, segmentation, ICI/call rate, librosa forensics
 │   ├── praat.py         # Praat (parselmouth): F0, Jitter/Shimmer, HNR, Formants, TextGrid, *_omni.npz
-│   ├── models.py        # ResNet-18 classifier, zero-shot matcher, 3D PCA, BehaviorLSTM
-│   ├── dataset.py       # Stratified ImageFolder compiler, Confusion Matrix eval, ResNet-18 & LSTM trainers
-│   ├── vision.py        # Multi-species YOLO + ByteTrack trajectories + multimodal audio-visual fusion
+│   ├── models.py        # ResNet-18 / ConvNeXt / EfficientNet / MobileNetV3, zero-shot matcher, 3D PCA, BehaviorLSTM
+│   ├── dataset.py       # Stratified ImageFolder compiler, Confusion Matrix eval, CNN & LSTM trainers
+│   ├── vision.py        # Multi-species YOLO26/YOLO11/YOLOv8 + ByteTrack trajectories + multimodal audio-visual fusion
+│   ├── universal_ml.py  # Photo ID CNN, HuggingFace Hub streaming, ZIP ingest & Tabular/Behavior ML
 │   ├── storage.py       # Lightweight SQLite history persistence (runs/suite_history.db)
 │   └── api.py           # FastAPI REST + WebSocket (/ws/radar) + SPA serving
 ├── frontend/            # React + Vite + Tailwind + Plotly.js UI (9 workspaces)

@@ -3,6 +3,19 @@ import { ArrowRight, BookOpen, HelpCircle, Keyboard, Play, Search, Terminal } fr
 
 const WORKFLOW_MODULES = [
   {
+    id: 'pipeline',
+    step: '00',
+    title: 'Upload Audio Once & PAMGuard Data Model Pipeline',
+    targetTab: 'pipeline',
+    targetLabel: 'Open Data Model & Pipeline',
+    summary: 'Upload ONE audio file once and automatically populate LTSA, PAMGuard, APLOSE, Praat Forensics, and Slicer in a single pass.',
+    steps: [
+      'Click "Upload Audio Once" in the top bar (or open Data Model & Pipeline) to load a recording once across the entire studio.',
+      'Wire the 5 PAMGuard-style stages: Acquisition (Stereo TDOA / SPL calibration), Conditioning & LTSA, Detectors & Click Classifier Band Rules (Delphinid 20-80 kHz, NBHF Porpoise >100 kHz, Sperm Whale <15 kHz), Model Mapping, and APLOSE auto-import.',
+      'Click "Run Wired Pipeline" — every enabled tab fills automatically with cached charts and tables so you can switch freely without re-uploading.',
+    ],
+  },
+  {
     id: 'overview',
     step: '01',
     title: '5-Minute Quick Start (No Dataset Needed)',
@@ -79,8 +92,8 @@ const WORKFLOW_MODULES = [
     targetLabel: 'Open AI Studio',
     summary: 'Teach the software from any data source: sounds, dolphin dorsal fin photos, HuggingFace Hub, ZIPs, or behavior CSVs.',
     steps: [
-      'Acoustic Signals: Create classes (clicks, whistles, songs), upload audio/spectrograms, and train a taxon-specific ResNet-18 with Confusion Matrix & Macro F1.',
-      'Dolphin & Wildlife Photos: Upload dorsal fin or species photos by class to train visual_classifier.pth and identify new photos via ResNet-18 or zero-shot matching.',
+      'Acoustic Signals: Create classes (clicks, whistles, songs), upload audio/spectrograms, pick a backbone (ResNet-18, ConvNeXt-Tiny, EfficientNet-B0, MobileNetV3, ResNet-50), and train with Confusion Matrix & Macro F1.',
+      'Dolphin & Wildlife Photos: Upload dorsal fin or species photos by class to train visual_classifier.pth and identify new photos via your selected vision backbone or zero-shot matching.',
       'HuggingFace & ZIP Import: Stream samples directly from any HuggingFace dataset ID (Audio, Images, or Tabular) or drop a labeled .zip archive.',
       'Tabular & Behavior ML: Upload any CSV (Praat features, sensor/tag data, click/whistle tables), pick a target column, and train a Random Forest / Gradient Boosting classifier.',
     ],

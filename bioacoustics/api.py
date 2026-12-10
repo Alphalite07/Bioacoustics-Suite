@@ -17,6 +17,7 @@ from typing import Any, Optional
 import librosa
 import numpy as np
 import pandas as pd
+import soundfile as sf
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
@@ -61,7 +62,7 @@ from .dolphin import (
     extract_whistle_contours,
     time_expand_audio_b64,
 )
-from .models import AcousticPredictor, pil_to_base64
+from .models import SUPPORTED_BACKBONES, AcousticPredictor, pil_to_base64
 from .pam_suite import (
     calibrate_spl_db,
     cluster_signature_whistles,
@@ -270,9 +271,11 @@ def get_status(taxon_id: str = Query("universal")) -> dict[str, Any]:
             "acoustic_resnet": {
                 "path": pred.model_path,
                 "ready": pred.is_trained,
-                "inference_mode": "resnet18" if pred.is_trained else ("zero_shot_baseline" if pred.pool else "unconfigured"),
+                "backbone": pred.backbone,
+                "inference_mode": pred.backbone if pred.is_trained else ("zero_shot_baseline" if pred.pool else "unconfigured"),
                 "classes": pred.classes,
             },
+            "supported_backbones": list(SUPPORTED_BACKBONES),
             "behavior_lstm": {
                 "path": BEHAVIOR_MODEL_PATH,
                 "ready": os.path.exists(BEHAVIOR_MODEL_PATH),
@@ -1072,28 +1075,436 @@ def download_dolphin_textgrid(job_id: str) -> Response:
     )
 
 
-def _decode_audio_upload(raw_bytes: bytes, filename: str, prefix: str = "audio") -> tuple[np.ndarray, int]:
+def _decode_audio_upload(
+    raw_bytes: bytes,
+    filename: str,
+    prefix: str = "audio",
+    mono: bool = True,
+) -> tuple[np.ndarray, int]:
     """Decode uploaded audio (or extract audio from video) preserving native sample rate."""
     ext = os.path.splitext(filename)[1].lower()
     data = raw_bytes
     if ext in (".mp4", ".mov", ".avi", ".mkv", ".webm"):
         data = extract_audio_from_video_bytes(raw_bytes, suffix=ext)
     try:
-        y, sr = librosa.load(io.BytesIO(data), sr=None)
-        return y, int(sr)
+        y, sr = librosa.load(io.BytesIO(data), sr=None, mono=mono)
+        return np.asarray(y, dtype=np.float32), int(sr)
     except Exception:
         os.makedirs(JOBS_ROOT, exist_ok=True)
         tmp_path = os.path.join(JOBS_ROOT, f"{prefix}_{uuid.uuid4().hex}{ext or '.wav'}")
         try:
             with open(tmp_path, "wb") as f:
                 f.write(data)
-            y, sr = librosa.load(tmp_path, sr=None)
-            return y, int(sr)
+            y, sr = librosa.load(tmp_path, sr=None, mono=mono)
+            return np.asarray(y, dtype=np.float32), int(sr)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Failed to decode audio: {exc}")
         finally:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
+
+
+def _apply_click_classifier_rule(
+    clicks: list[dict[str, Any]],
+    rule: str = "all",
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """PAMGuard-style click classifier band rule annotating & optionally filtering click species bands."""
+    band_defs = {
+        "delphinid_20_80khz": (20.0, 80.0, "Delphinid (20-80 kHz)"),
+        "porpoise_gt100khz": (100.0, 250.0, "NBHF Porpoise (>100 kHz)"),
+        "sperm_whale_lt15khz": (1.0, 15.0, "Sperm Whale (<15 kHz)"),
+    }
+    counts: dict[str, int] = {
+        "Delphinid (20-80 kHz)": 0,
+        "NBHF Porpoise (>100 kHz)": 0,
+        "Sperm Whale (<15 kHz)": 0,
+        "Unclassified / Broadband": 0,
+    }
+    annotated: list[dict[str, Any]] = []
+    for c in clicks:
+        pk = float(c.get("peak_freq_khz", 0.0))
+        if pk >= 100.0:
+            cls_label = "NBHF Porpoise (>100 kHz)"
+        elif 20.0 <= pk <= 80.0:
+            cls_label = "Delphinid (20-80 kHz)"
+        elif pk <= 15.0:
+            cls_label = "Sperm Whale (<15 kHz)"
+        else:
+            cls_label = "Unclassified / Broadband"
+        counts[cls_label] += 1
+        item = {**c, "click_species_class": cls_label}
+        if rule in band_defs:
+            lo, hi, _ = band_defs[rule]
+            if lo <= pk <= hi:
+                annotated.append(item)
+        else:
+            annotated.append(item)
+    return annotated, {
+        "rule": rule,
+        "total_raw_clicks": len(clicks),
+        "matched_clicks": len(annotated),
+        "band_counts": counts,
+    }
+
+
+@app.post("/api/pipeline/run")
+async def run_unified_pipeline(
+    file: UploadFile = File(...),
+    pipeline_config: str = Form("{}"),
+) -> dict[str, Any]:
+    """PAMGuard-style Data Model & Unified Single-Audio Pipeline executing selected modules in one upload."""
+    try:
+        cfg = json.loads(pipeline_config or "{}")
+        if not isinstance(cfg, dict):
+            cfg = {}
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid pipeline_config JSON: {exc}")
+
+    taxon_id = get_taxon_profile(str(cfg.get("taxon_id", "universal"))).id
+    channel_mode = str(cfg.get("channel_mode", "stereo_array"))
+    calibrate_spl = bool(cfg.get("calibrate_spl", False))
+    sensitivity_dbv = float(cfg.get("sensitivity_dbv", -165.0))
+    preamp_gain_db = float(cfg.get("preamp_gain_db", 0.0))
+    mic_spacing_m = float(cfg.get("mic_spacing_m", 0.5))
+
+    enable_clicks = bool(cfg.get("enable_clicks", True))
+    enable_whistles = bool(cfg.get("enable_whistles", True))
+    enable_gpl = bool(cfg.get("enable_gpl", True))
+    enable_baleen = bool(cfg.get("enable_baleen", False))
+    enable_ltsa = bool(cfg.get("enable_ltsa", True))
+    enable_praat = bool(cfg.get("enable_praat", True))
+    enable_slicer = bool(cfg.get("enable_slicer", True))
+    enable_aplose = bool(cfg.get("enable_aplose", True))
+    auto_send_to_aplose = bool(cfg.get("auto_send_to_aplose", False))
+    aplose_campaign = _safe_slug(str(cfg.get("aplose_campaign", "unified_survey")))
+
+    click_highpass_hz = float(cfg.get("click_highpass_hz", 5000.0))
+    min_ici_ms = float(cfg.get("min_ici_ms", 2.0))
+    threshold_sigma = float(cfg.get("threshold_sigma", 6.0))
+    buzz_threshold_ms = float(cfg.get("buzz_threshold_ms", 12.0))
+    click_rule = str(cfg.get("click_rule", "all"))
+    whistle_fmin_hz = float(cfg.get("whistle_fmin_hz", 2000.0))
+    whistle_fmax_hz = float(cfg.get("whistle_fmax_hz", 30000.0))
+    snr_percentile = float(cfg.get("snr_percentile", 82.0))
+    time_expansion = float(cfg.get("time_expansion", 0.2))
+    gpl_nu = float(cfg.get("gpl_nu", 2.5))
+    baleen_fmin_hz = float(cfg.get("baleen_fmin_hz", 15.0))
+    baleen_fmax_hz = float(cfg.get("baleen_fmax_hz", 600.0))
+
+    silence_thresh = float(cfg.get("silence_thresh", 25.0))
+    min_length = float(cfg.get("min_length", 0.2))
+    min_conf = float(cfg.get("min_conf", 0.0))
+    reduce_noise = bool(cfg.get("reduce_noise", True))
+    cmap = str(cfg.get("cmap", "gray"))
+    fmax_raw = cfg.get("fmax")
+    fmax = int(fmax_raw) if fmax_raw not in (None, "", 0) else None
+    n_fft = int(cfg.get("n_fft", 2048))
+    overlap = float(cfg.get("overlap", 0.75))
+
+    filename = os.path.basename(file.filename or "recording.wav")
+    base_name = os.path.splitext(filename)[0]
+    raw_bytes = await file.read()
+    y_raw, sr_int = _decode_audio_upload(raw_bytes, filename, prefix="pipeline", mono=False)
+    y_arr = np.asarray(y_raw, dtype=np.float32)
+    channels = int(y_arr.shape[0]) if y_arr.ndim > 1 else 1
+    y = np.mean(y_arr, axis=0) if y_arr.ndim > 1 else y_arr
+    if channel_mode == "mono_mix":
+        y_raw_eff = y
+    else:
+        y_raw_eff = y_arr
+
+    dur_sec = round(float(len(y) / max(1, sr_int)), 3)
+    cal_offset = -(sensitivity_dbv + preamp_gain_db) if calibrate_spl else 0.0
+
+    # --- Dolphin / PAM DSP Modules ---
+    dolphin_payload: Optional[dict[str, Any]] = None
+    click_summary: dict[str, Any] = {"rule": click_rule, "total_raw_clicks": 0, "matched_clicks": 0, "band_counts": {}}
+    dolphin_job_id: Optional[str] = None
+    if enable_clicks or enable_whistles or enable_gpl or enable_baleen:
+        clicks_res = (
+            detect_dolphin_clicks(
+                y=y,
+                sr=sr_int,
+                highpass_hz=click_highpass_hz,
+                min_ici_ms=min_ici_ms,
+                threshold_sigma=threshold_sigma,
+                buzz_threshold_ms=buzz_threshold_ms,
+            )
+            if enable_clicks
+            else {"click_count": 0, "buzz_count": 0, "mean_ici_ms": 0.0, "clicks": [], "waveform_times": []}
+        )
+        filtered_clicks, click_summary = _apply_click_classifier_rule(clicks_res.get("clicks", []), rule=click_rule)
+        clicks_res["clicks"] = compute_click_bearings_and_snapshots(
+            y_raw=y_raw_eff, sr=sr_int, clicks=filtered_clicks, mic_spacing_m=mic_spacing_m
+        )
+        clicks_res["click_count"] = len(clicks_res["clicks"])
+        clicks_res["buzz_count"] = sum(1 for c in clicks_res["clicks"] if "Buzz" in c.get("type", ""))
+
+        whistle_res = (
+            extract_whistle_contours(
+                y=y,
+                sr=sr_int,
+                fmin_hz=whistle_fmin_hz,
+                fmax_hz=whistle_fmax_hz,
+                snr_percentile=snr_percentile,
+            )
+            if enable_whistles
+            else {"whistle_count": 0, "whistles": [], "nyquist_hz": sr_int // 2}
+        )
+        if whistle_res["whistles"]:
+            wc = cluster_signature_whistles(whistle_res["whistles"])
+            whistle_res["whistles"] = wc["whistles"]
+            whistle_res["clusters"] = wc["clusters"]
+            whistle_res["num_clusters"] = wc["num_clusters"]
+        else:
+            whistle_res["clusters"] = []
+            whistle_res["num_clusters"] = 0
+
+        baleen_res = (
+            detect_baleen_moans(y, sr_int, fmin_hz=baleen_fmin_hz, fmax_hz=baleen_fmax_hz)
+            if enable_baleen
+            else None
+        )
+        gpl_res = (
+            detect_gpl_events(y, sr_int, fmin_hz=baleen_fmin_hz, fmax_hz=max(baleen_fmax_hz, 1200.0), nu=gpl_nu)
+            if enable_gpl
+            else None
+        )
+        third_octave = compute_third_octave_bands(y, sr_int, calibration_offset_db=cal_offset)
+        cal_spl = (
+            calibrate_spl_db(y, sr_int, sensitivity_dbv=sensitivity_dbv, preamp_gain_db=preamp_gain_db)
+            if calibrate_spl
+            else None
+        )
+        tdoa_res = estimate_tdoa_bearing(y_raw_eff, sr_int, mic_spacing_m=mic_spacing_m)
+        soundscape = compute_extended_soundscape_indices(y=y, sr=sr_int)
+        raven_tsv = build_raven_selection_table(
+            clicks=clicks_res["clicks"],
+            whistles=whistle_res["whistles"],
+            click_low_hz=click_highpass_hz,
+            sr=sr_int,
+        )
+        audible_b64 = time_expand_audio_b64(y, sr_int, slowdown_factor=time_expansion)
+        native_b64 = time_expand_audio_b64(y, sr_int, slowdown_factor=1.0)
+
+        dolphin_job_id = uuid.uuid4().hex[:12]
+        if len(state.dolphin_jobs) > 15:
+            state.dolphin_jobs.pop(next(iter(state.dolphin_jobs)), None)
+        state.dolphin_jobs[dolphin_job_id] = {
+            "filename": base_name,
+            "full_filename": filename,
+            "raven_tsv": raven_tsv,
+            "clicks": clicks_res["clicks"],
+            "whistles": whistle_res["whistles"],
+            "moans": baleen_res["moans"] if baleen_res else [],
+            "click_highpass_hz": click_highpass_hz,
+            "nyquist_hz": sr_int // 2,
+            "duration_sec": dur_sec,
+            "y": y,
+            "sr": sr_int,
+        }
+        dolphin_payload = {
+            "job_id": dolphin_job_id,
+            "filename": filename,
+            "duration_sec": dur_sec,
+            "sample_rate": sr_int,
+            "nyquist_hz": sr_int // 2,
+            "clicks_analysis": clicks_res,
+            "whistles_analysis": whistle_res,
+            "baleen_analysis": baleen_res,
+            "gpl_analysis": gpl_res,
+            "third_octave_bands": third_octave,
+            "calibrated_spl": cal_spl,
+            "tdoa": tdoa_res,
+            "soundscape": soundscape,
+            "native_audio_b64": native_b64,
+            "expanded_audio_b64": audible_b64,
+            "time_expansion_factor": time_expansion,
+        }
+
+    # --- Praat & Librosa Forensics ---
+    forensics_payload: Optional[dict[str, Any]] = None
+    if enable_praat:
+        f_res = compute_forensics(y, sr_int, cmap=cmap, taxon_id=taxon_id, fmax=fmax)
+        praat_res = extract_praat_features(y=y, sr=sr_int, taxon_id=taxon_id)
+        report = format_bioacoustic_report(
+            filename=filename,
+            summary=praat_res["summary"],
+            spectrogram_shape=praat_res["spectrogram_shape"],
+            taxon_id=taxon_id,
+        )
+        f_job_id = uuid.uuid4().hex[:12]
+        if len(state.forensics_jobs) > 20:
+            state.forensics_jobs.pop(next(iter(state.forensics_jobs)), None)
+        state.forensics_jobs[f_job_id] = {
+            "filename": base_name,
+            "npz_bytes": omni_npz_bytes(praat_res["raw_arrays"]),
+            "report": report,
+            "duration_sec": dur_sec,
+            "summary": praat_res["summary"],
+        }
+        cal_spl_f = (
+            calibrate_spl_db(y, sr_int, sensitivity_dbv=sensitivity_dbv, preamp_gain_db=preamp_gain_db)
+            if calibrate_spl
+            else None
+        )
+        forensics_payload = {
+            "kind": "audio",
+            "taxon": taxon_id,
+            "job_id": f_job_id,
+            "filename": filename,
+            "calibrated_spl": cal_spl_f,
+            "praat": {
+                "spectrogram_shape": praat_res["spectrogram_shape"],
+                "summary": praat_res["summary"],
+                "contours": praat_res["contours"],
+            },
+            "report": report,
+            **f_res,
+        }
+
+    # --- Slicer & Neural Classifier ---
+    media_payload: Optional[dict[str, Any]] = None
+    media_job_id: Optional[str] = None
+    if enable_slicer:
+        pred = state.get_predictor(taxon_id)
+        m_res = analyze_audio_segments(
+            y=y,
+            sr=sr_int,
+            predictor=pred,
+            silence_thresh=silence_thresh,
+            min_length=min_length,
+            min_conf=min_conf,
+            reduce_noise=reduce_noise,
+            cmap=cmap,
+            taxon_id=pred.taxon_id,
+            fmax=fmax,
+        )
+        media_job_id = uuid.uuid4().hex[:12]
+        if len(state.media_jobs) > 20:
+            state.media_jobs.pop(next(iter(state.media_jobs)), None)
+        state.media_jobs[media_job_id] = {
+            "filename": filename,
+            "taxon": pred.taxon_id,
+            "segments": m_res["segments"],
+        }
+        first_feats = m_res["segments"][0]["features"] if m_res["segments"] else None
+        pca = pred.compute_pca_galaxy(target_features=first_feats, label="SEGMENT 001")
+        media_payload = {
+            "kind": "audio",
+            "job_id": media_job_id,
+            "filename": filename,
+            "pca": pca,
+            **m_res,
+        }
+
+    # --- Triton LTSA Explorer ---
+    ltsa_payload: Optional[dict[str, Any]] = None
+    if enable_ltsa:
+        ltsa_job_id = uuid.uuid4().hex[:12]
+        ltsa_dir = os.path.join(JOBS_ROOT, f"ltsa_{ltsa_job_id}")
+        os.makedirs(ltsa_dir, exist_ok=True)
+        wav_path = os.path.join(ltsa_dir, f"{base_name}.wav")
+        sf.write(wav_path, y, sr_int)
+        default_bin = round(float(min(5.0, max(0.25, dur_sec / 45.0))), 2)
+        time_bin_sec = float(cfg.get("ltsa_time_bin_sec", default_bin))
+        freq_bin_hz = float(cfg.get("ltsa_freq_bin_hz", 200.0))
+        ltsa_res = compute_ltsa_from_files(
+            file_paths=[wav_path],
+            time_bin_sec=time_bin_sec,
+            freq_bin_hz=freq_bin_hz,
+            max_freq_hz=float(fmax) if fmax else None,
+            calibration_offset_db=cal_offset,
+        )
+        if len(state.ltsa_jobs) >= 10:
+            old_id = next(iter(state.ltsa_jobs))
+            old_job = state.ltsa_jobs.pop(old_id, None)
+            if old_job and old_job.get("temp_dir") and os.path.isdir(old_job["temp_dir"]):
+                shutil.rmtree(old_job["temp_dir"], ignore_errors=True)
+        state.ltsa_jobs[ltsa_job_id] = {
+            "file_map": ltsa_res["file_map"],
+            "npz_bytes": ltsa_npz_bytes(ltsa_res),
+            "temp_dir": ltsa_dir,
+        }
+        actogram = compute_diel_actogram([{"filename": filename, "value": 1.0}])
+        ltsa_payload = {
+            "job_id": ltsa_job_id,
+            **{k: v for k, v in ltsa_res.items() if k != "file_map"},
+            "actogram": actogram,
+            "file_boundaries": [{"filename": filename, "global_start": 0.0, "global_end": dur_sec}],
+            "file_segments": [
+                {
+                    "filename": m["filename"],
+                    "global_start": m["global_start"],
+                    "global_end": m["global_end"],
+                }
+                for m in ltsa_res["file_map"]
+            ],
+        }
+
+    # --- OSmOSE APLOSE Spectrogram & Optional Auto-Import ---
+    aplose_payload: Optional[dict[str, Any]] = None
+    imported_count = 0
+    if enable_aplose:
+        spec_res = compute_aplose_spectrogram(
+            y=y,
+            sr=sr_int,
+            n_fft=n_fft,
+            overlap=overlap,
+            fmin_hz=0.0,
+            fmax_hz=float(fmax) if fmax else None,
+        )
+        sess_id = uuid.uuid4().hex[:12]
+        if len(state.aplose_sessions) >= 10:
+            state.aplose_sessions.pop(next(iter(state.aplose_sessions)), None)
+        state.aplose_sessions[sess_id] = {"y": y, "sr": sr_int, "filename": filename}
+        aplose_payload = {"session_id": sess_id, "filename": filename, **spec_res}
+
+        if auto_send_to_aplose:
+            if dolphin_job_id:
+                res_imp = import_detections_to_aplose(
+                    aplose_campaign,
+                    AploseImportDetectionsRequest(source_kind="dolphin", job_id=dolphin_job_id),
+                )
+                imported_count += int(res_imp.get("imported_count", 0))
+            elif media_job_id:
+                res_imp = import_detections_to_aplose(
+                    aplose_campaign,
+                    AploseImportDetectionsRequest(source_kind="media", job_id=media_job_id),
+                )
+                imported_count += int(res_imp.get("imported_count", 0))
+
+    run_id = uuid.uuid4().hex[:12]
+    record_job_history(
+        run_id,
+        "pipeline",
+        filename,
+        {
+            "taxon": taxon_id,
+            "clicks": dolphin_payload["clicks_analysis"]["click_count"] if dolphin_payload else 0,
+            "whistles": dolphin_payload["whistles_analysis"]["whistle_count"] if dolphin_payload else 0,
+            "segments": media_payload.get("segment_count", 0) if media_payload else 0,
+            "imported_aplose": imported_count,
+        },
+    )
+
+    return {
+        "job_id": run_id,
+        "filename": filename,
+        "duration_sec": dur_sec,
+        "sample_rate": sr_int,
+        "channels": channels,
+        "taxon": taxon_id,
+        "pipeline_config": cfg,
+        "click_classifier": click_summary,
+        "imported_aplose": imported_count,
+        "aplose_campaign": aplose_campaign,
+        "dolphin": dolphin_payload,
+        "forensics": forensics_payload,
+        "media": media_payload,
+        "ltsa": ltsa_payload,
+        "aplose": aplose_payload,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1811,6 +2222,7 @@ class TrainVisualRequest(BaseModel):
     epochs: int = 8
     lr: float = 0.0005
     val_ratio: float = 0.2
+    backbone: str = "resnet18"
 
 
 @app.post("/api/ml/visual/train")
@@ -1834,12 +2246,13 @@ def start_visual_training(req: TrainVisualRequest) -> dict[str, Any]:
                 epochs=req.epochs,
                 lr=req.lr,
                 val_ratio=req.val_ratio,
+                backbone=req.backbone,
                 progress_cb=_cb,
             )
             state.refresh_visual_predictor()
             job["status"] = "completed"
             job["result"] = res
-            job["message"] = f"Visual Photo ResNet-18 trained ({len(res['classes'])} classes)."
+            job["message"] = f"Visual Photo {req.backbone} trained ({len(res['classes'])} classes)."
         except Exception as exc:
             job["status"] = "failed"
             job["message"] = f"Visual training failed: {exc}"
@@ -2256,6 +2669,7 @@ class TrainAcousticRequest(BaseModel):
     epochs: int = 12
     lr: float = 0.0005
     val_ratio: float = 0.2
+    backbone: str = "resnet18"
 
 
 @app.post("/api/train/acoustic")
@@ -2293,6 +2707,7 @@ def start_acoustic_training(req: TrainAcousticRequest) -> dict[str, Any]:
                 data_dir="dataset",
                 model_path=get_model_path_for_taxon(tid),
                 taxon_id=tid,
+                backbone=req.backbone,
                 epochs=req.epochs,
                 lr=req.lr,
                 progress_cb=_cb,
@@ -2300,13 +2715,13 @@ def start_acoustic_training(req: TrainAcousticRequest) -> dict[str, Any]:
             state.refresh_predictors(tid)
             job["status"] = "completed"
             job["result"] = res
-            job["message"] = f"ResNet-18 ({tid}) trained & loaded ({len(res['classes'])} classes)."
+            job["message"] = f"{req.backbone} ({tid}) trained & loaded ({len(res['classes'])} classes)."
         except Exception as exc:
             job["status"] = "failed"
             job["message"] = f"Training failed: {exc}"
 
     threading.Thread(target=_worker, daemon=True).start()
-    return {"status": "running", "message": f"Started acoustic ResNet-18 training ({tid})."}
+    return {"status": "running", "message": f"Started acoustic {req.backbone} training ({tid})."}
 
 
 class TrainBehaviorRequest(BaseModel):

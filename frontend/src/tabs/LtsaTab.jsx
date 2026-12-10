@@ -11,8 +11,15 @@ const PLOTLY_COLORSCALES = {
   coolwarm: 'RdBu',
 }
 
-export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSendToAplose = null }) {
-  const [files, setFiles] = useState([])
+export default function LtsaTab({
+  cmap = 'viridis',
+  sharedFile = null,
+  cachedData = null,
+  onCacheUpdate = null,
+  onSendToDolphin = null,
+  onSendToAplose = null,
+}) {
+  const [files, setFiles] = useState(sharedFile ? [sharedFile] : [])
   const [folderPath, setFolderPath] = useState('')
   const [recursive, setRecursive] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -27,7 +34,22 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [ltsa, setLtsa] = useState(null)
+  const [ltsa, setLtsa] = useState(cachedData || null)
+
+  useEffect(() => {
+    if (sharedFile && files.length === 0) {
+      setFiles([sharedFile])
+    }
+  }, [sharedFile, files.length])
+
+  useEffect(() => {
+    if (cachedData) {
+      setLtsa(cachedData)
+      const defaultEnd = Math.min(10, Math.max(0.5, cachedData.total_duration_sec || 10))
+      setZoomStart(0)
+      setZoomEnd(Number(defaultEnd.toFixed(2)))
+    }
+  }, [cachedData])
 
   const [zoomStart, setZoomStart] = useState(0)
   const [zoomEnd, setZoomEnd] = useState(10)
@@ -57,7 +79,8 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
 
   const handleBuild = async (e) => {
     e?.preventDefault()
-    if (!files.length && !folderPath.trim()) return
+    const targetFiles = files.length ? files : sharedFile ? [sharedFile] : []
+    if (!targetFiles.length && !folderPath.trim()) return
     setLoading(true)
     setError('')
     setZoomData(null)
@@ -68,8 +91,8 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
       form.append('calibration_offset_db', String(calOffsetDb))
       if (maxFreqHz) form.append('max_freq_hz', String(maxFreqHz))
 
-      if (files.length) {
-        for (const f of files) {
+      if (targetFiles.length) {
+        for (const f of targetFiles) {
           form.append('files', f)
         }
       } else {
@@ -81,6 +104,7 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
       const json = await res.json()
       if (!res.ok) throw new Error(json.detail || 'LTSA build failed')
       setLtsa(json)
+      onCacheUpdate?.(json)
       const defaultEnd = Math.min(10, Math.max(0.5, json.total_duration_sec || 10))
       setZoomStart(0)
       setZoomEnd(Number(defaultEnd.toFixed(2)))
@@ -315,7 +339,7 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
                 }}
               />
             </label>
-            <button type="submit" disabled={(!files.length && !folderPath.trim()) || loading} className="btn-primary">
+            <button type="submit" disabled={(!files.length && !sharedFile && !folderPath.trim()) || loading} className="btn-primary">
               {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {loading ? 'Streaming...' : 'Build LTSA'}
             </button>

@@ -3,7 +3,17 @@ import { ArrowRight, Download, Loader2, Upload } from 'lucide-react'
 import PlotlyChart from '../components/PlotlyChart'
 import Galaxy3D from '../components/Galaxy3D'
 
-export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady, sharedFile = null, onFileChange = null, onSendToAplose = null }) {
+export default function AnalyzerTab({
+  cmap,
+  taxonId,
+  taxonProfile,
+  modelReady,
+  sharedFile = null,
+  cachedData = null,
+  onCacheUpdate = null,
+  onFileChange = null,
+  onSendToAplose = null,
+}) {
   const [file, setFile] = useState(sharedFile || null)
   const [silenceThresh, setSilenceThresh] = useState(25)
   const [minLength, setMinLength] = useState(0.15)
@@ -13,13 +23,21 @@ export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady, s
   const [imageMode, setImageMode] = useState('auto')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [result, setResult] = useState(null)
+  const [result, setResult] = useState(cachedData || null)
   const [selectedSegIdx, setSelectedSegIdx] = useState(0)
-  const [pca, setPca] = useState(null)
+  const [pca, setPca] = useState(cachedData?.pca || null)
 
   useEffect(() => {
-    if (!file && sharedFile) setFile(sharedFile)
-  }, [sharedFile, file])
+    if (sharedFile) setFile(sharedFile)
+  }, [sharedFile])
+
+  useEffect(() => {
+    if (cachedData) {
+      setResult(cachedData)
+      setPca(cachedData.pca || null)
+      setSelectedSegIdx(0)
+    }
+  }, [cachedData])
 
   useEffect(() => {
     if (!taxonProfile) return
@@ -48,6 +66,7 @@ export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady, s
       const data = await res.json()
       if (!res.ok) throw new Error(data.detail || 'Analysis failed')
       setResult(data)
+      onCacheUpdate?.(data)
       setSelectedSegIdx(0)
       setPca(data.pca)
     } catch (err) {

@@ -16,17 +16,27 @@ from .models import load_behavior_lstm, predict_behavior_timeline
 
 
 def list_available_vision_models() -> list[dict[str, Any]]:
-    """Discover uploaded .pt YOLO weights in models/ plus general multi-species COCO detector."""
-    models_found: list[dict[str, Any]] = [
-        {
-            "id": DEFAULT_VISION_MODEL,
-            "label": "yolov8n.pt (General Wildlife / Birds / Mammals Detector)",
-            "path": DEFAULT_VISION_MODEL,
-            "local": os.path.exists(DEFAULT_VISION_MODEL),
-            "is_pose": False,
-        }
+    """Discover uploaded .pt YOLO weights in models/ plus modern YOLO26/YOLO11/YOLOv8 presets."""
+    presets: list[tuple[str, str, bool]] = [
+        ("yolo26n.pt", "yolo26n.pt (YOLO26 Nano — Latest Multi-Species Detector)", False),
+        ("yolo26n-pose.pt", "yolo26n-pose.pt (YOLO26 Nano Pose — Keypoint & Tail/Fin Kinematics)", True),
+        ("yolo11n.pt", "yolo11n.pt (YOLO11 Nano — Fast Wildlife & Marine Tracking)", False),
+        ("yolo11n-pose.pt", "yolo11n-pose.pt (YOLO11 Nano Pose — Skeleton Tracking)", True),
+        ("yolov8n.pt", "yolov8n.pt (YOLOv8 Nano — Classic Baseline COCO Detector)", False),
     ]
-    seen: set[str] = {DEFAULT_VISION_MODEL}
+    models_found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for mid, label, is_pose in presets:
+        seen.add(mid)
+        models_found.append(
+            {
+                "id": mid,
+                "label": label,
+                "path": mid,
+                "local": os.path.exists(mid) or os.path.exists(os.path.join(MODELS_DIR, mid)),
+                "is_pose": is_pose,
+            }
+        )
 
     if os.path.isdir(MODELS_DIR):
         for fname in sorted(os.listdir(MODELS_DIR)):

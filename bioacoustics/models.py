@@ -60,19 +60,72 @@ def _build_transform():
     )
 
 
+SUPPORTED_BACKBONES = (
+    "resnet18",
+    "convnext_tiny",
+    "efficientnet_b0",
+    "mobilenet_v3_large",
+    "resnet50",
+)
+
+
+def build_image_backbone(
+    backbone: str = "resnet18", num_classes: int = 2, pretrained: bool = True
+) -> tuple[nn.Module, nn.Module]:
+    """Build a torchvision classification model + pooled embedding extractor."""
+    b = backbone if backbone in SUPPORTED_BACKBONES else "resnet18"
+    n_cls = max(1, int(num_classes))
+
+    def _load(factory: Any, weights_enum: Any) -> nn.Module:
+        if pretrained:
+            try:
+                return factory(weights=weights_enum.DEFAULT)
+            except Exception:
+                return factory(weights=None)
+        return factory(weights=None)
+
+    if b == "convnext_tiny":
+        model = _load(models.convnext_tiny, models.ConvNeXt_Tiny_Weights)
+        in_f = model.classifier[2].in_features
+        model.classifier[2] = nn.Linear(in_f, n_cls)
+        extractor = nn.Sequential(model.features, model.avgpool, nn.Flatten(1))
+    elif b == "efficientnet_b0":
+        model = _load(models.efficientnet_b0, models.EfficientNet_B0_Weights)
+        in_f = model.classifier[1].in_features
+        model.classifier[1] = nn.Linear(in_f, n_cls)
+        extractor = nn.Sequential(model.features, model.avgpool, nn.Flatten(1))
+    elif b == "mobilenet_v3_large":
+        model = _load(models.mobilenet_v3_large, models.MobileNet_V3_Large_Weights)
+        in_f = model.classifier[3].in_features
+        model.classifier[3] = nn.Linear(in_f, n_cls)
+        extractor = nn.Sequential(model.features, model.avgpool, nn.Flatten(1))
+    elif b == "resnet50":
+        model = _load(models.resnet50, models.ResNet50_Weights)
+        model.fc = nn.Linear(model.fc.in_features, n_cls)
+        extractor = nn.Sequential(*list(model.children())[:-1], nn.Flatten(1))
+    else:
+        model = _load(models.resnet18, models.ResNet18_Weights)
+        model.fc = nn.Linear(model.fc.in_features, n_cls)
+        extractor = nn.Sequential(*list(model.children())[:-1], nn.Flatten(1))
+
+    return model, extractor
+
+
 class AcousticPredictor:
-    """User-trained ResNet-18 classifier + 512-D MSE baseline matcher."""
+    """User-trained CNN classifier (ResNet-18 / ConvNeXt / EfficientNet / MobileNetV3) + embedding baseline matcher."""
 
     def __init__(
         self,
         model_path: Optional[str] = None,
         classes: Optional[list[str]] = None,
         taxon_id: str = "universal",
+        backbone: str = "resnet18",
         device: Optional[torch.device] = None,
     ):
         self.taxon_id = get_taxon_profile(taxon_id).id
         self.model_path = model_path or get_model_path_for_taxon(self.taxon_id)
         self.classes = classes if classes is not None else discover_vocal_classes(taxon_id=self.taxon_id)
+        self.backbone = backbone if backbone in SUPPORTED_BACKBONES else "resnet18"
         self.device = device or get_device()
         self.transform = _build_transform()
         self.is_trained = False
@@ -82,7 +135,7 @@ class AcousticPredictor:
         self.reload()
 
     def reload(self) -> None:
-        """Load trained ResNet-18 weights if present, else ImageNet feature extractor."""
+        """Load trained weights if present, else ImageNet feature extractor."""
         if os.path.exists(self.model_path):
             raw_ckpt = torch.load(self.model_path, map_location=self.device, weights_only=True)
             if isinstance(raw_ckpt, dict) and "state_dict" in raw_ckpt:
@@ -90,27 +143,26 @@ class AcousticPredictor:
                 ckpt_classes = raw_ckpt.get("classes")
                 if ckpt_classes:
                     self.classes = list(ckpt_classes)
+                self.backbone = raw_ckpt.get("backbone", "resnet18")
             else:
                 state = raw_ckpt
                 fc_w = state.get("fc.weight")
                 if fc_w is not None and fc_w.shape[0] != len(self.classes):
                     self.classes = [f"class_{i}" for i in range(int(fc_w.shape[0]))]
 
-            model = models.resnet18(weights=None)
-            model.fc = nn.Linear(model.fc.in_features, max(1, len(self.classes)))
+            model, extractor = build_image_backbone(
+                self.backbone, num_classes=max(1, len(self.classes)), pretrained=False
+            )
             model.load_state_dict(state)
             self.is_trained = True
         else:
-            try:
-                model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
-            except Exception:
-                model = models.resnet18(weights=None)
-            model.fc = nn.Linear(model.fc.in_features, max(1, len(self.classes)))
+            model, extractor = build_image_backbone(
+                self.backbone, num_classes=max(1, len(self.classes)), pretrained=True
+            )
             self.is_trained = False
 
-        model = model.to(self.device).eval()
-        self.model = model
-        self.extractor = nn.Sequential(*list(model.children())[:-1]).to(self.device).eval()
+        self.model = model.to(self.device).eval()
+        self.extractor = extractor.to(self.device).eval()
 
     def prepare_tensor(self, pil_image: Image.Image) -> torch.Tensor:
         return self.transform(pil_image.convert("RGB")).unsqueeze(0).to(self.device)

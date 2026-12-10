@@ -1021,3 +1021,72 @@ def test_gpl_third_octave_click_btd_logger_and_demo(tmp_path, monkeypatch):
         tel = ws.receive_json()
         assert tel["type"] == "telemetry"
         assert "spectrum_db" in tel and "tkeo_clicks" in tel
+
+
+def test_unified_pipeline_and_modern_backbones(tmp_path, monkeypatch):
+    import json
+    from bioacoustics.models import build_image_backbone
+    from bioacoustics.pam_suite import generate_demo_encounter_wav
+
+    # 1. Verify YOLO26 / YOLO11 / YOLOv8 presets + modern torchvision backbones
+    vmodels = list_available_vision_models()
+    vids = {m["id"] for m in vmodels}
+    assert {"yolo26n.pt", "yolo26n-pose.pt", "yolo11n.pt", "yolov8n.pt"}.issubset(vids)
+
+    dummy = torch.randn(1, 3, 224, 224)
+    for b_name in ("convnext_tiny", "efficientnet_b0", "mobilenet_v3_large"):
+        mdl, ext = build_image_backbone(b_name, num_classes=3, pretrained=False)
+        mdl.eval()
+        ext.eval()
+        with torch.no_grad():
+            assert mdl(dummy).shape == (1, 3)
+            feat = ext(dummy)
+            assert feat.ndim == 2 and feat.shape[0] == 1 and feat.shape[1] >= 256
+
+    # 2. Verify /api/status supported_backbones and /api/pipeline/run in isolated annotations dir
+    import bioacoustics.aplose as apl_mod
+    import bioacoustics.api as api_mod
+
+    ann_dir = str(tmp_path / "annotations")
+    monkeypatch.setattr(apl_mod, "ANNOTATIONS_DIR", ann_dir)
+    monkeypatch.setattr(api_mod, "JOBS_ROOT", str(tmp_path / "jobs"))
+    monkeypatch.setattr(api_mod, "record_job_history", lambda *a, **kw: None)
+
+    client = TestClient(app)
+    st = client.get("/api/status").json()
+    assert "convnext_tiny" in st["models"]["supported_backbones"]
+
+    demo_bytes, _ = generate_demo_encounter_wav("hydrophone")
+    cfg = {
+        "taxon_id": "marine_cetacean",
+        "click_rule": "all",
+        "enable_clicks": True,
+        "enable_whistles": True,
+        "enable_gpl": True,
+        "enable_ltsa": True,
+        "enable_praat": True,
+        "enable_slicer": True,
+        "enable_aplose": True,
+        "auto_send_to_aplose": True,
+        "aplose_campaign": "test_pipeline_camp",
+    }
+    resp = client.post(
+        "/api/pipeline/run",
+        files={"file": ("single_upload.wav", demo_bytes, "audio/wav")},
+        data={"pipeline_config": json.dumps(cfg)},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["dolphin"] is not None
+    assert body["forensics"] is not None
+    assert body["media"] is not None
+    assert body["ltsa"] is not None
+    assert body["aplose"] is not None
+    assert body["click_classifier"]["total_raw_clicks"] >= 5
+    assert body["imported_aplose"] >= 1
+
+    # Verify downstream export endpoints work immediately from that single pipeline run
+    d_id = body["dolphin"]["job_id"]
+    assert client.get(f"/api/dolphin/jobs/{d_id}/raven").status_code == 200
+    f_id = body["forensics"]["job_id"]
+    assert client.get(f"/api/forensics/jobs/{f_id}/textgrid").status_code == 200

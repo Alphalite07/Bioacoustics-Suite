@@ -50,6 +50,8 @@ const PRESETS = [
 export default function DolphinTab({
   handoffFile = null,
   sharedFile = null,
+  cachedData = null,
+  onCacheUpdate = null,
   onFileChange = null,
   onSendToAplose = null,
 }) {
@@ -81,8 +83,15 @@ export default function DolphinTab({
   const [loading, setLoading] = useState(false)
   const [sendingAplose, setSendingAplose] = useState(false)
   const [error, setError] = useState('')
-  const [data, setData] = useState(null)
+  const [data, setData] = useState(cachedData || null)
   const [selectedClickIdx, setSelectedClickIdx] = useState(0)
+
+  useEffect(() => {
+    if (cachedData) {
+      setData(cachedData)
+      setSelectedClickIdx(0)
+    }
+  }, [cachedData])
 
   const runAnalysis = async (targetFile) => {
     const f = targetFile || file
@@ -115,6 +124,7 @@ export default function DolphinTab({
       const json = await res.json()
       if (!res.ok) throw new Error(json.detail || 'PAMGuard DSP analysis failed')
       setData(json)
+      onCacheUpdate?.(json)
       setSelectedClickIdx(0)
     } catch (err) {
       setError(err.message)
@@ -132,8 +142,8 @@ export default function DolphinTab({
   }, [handoffFile])
 
   useEffect(() => {
-    if (!file && sharedFile) setFile(sharedFile)
-  }, [sharedFile, file])
+    if (sharedFile) setFile(sharedFile)
+  }, [sharedFile])
 
   const handleRun = (e) => {
     e?.preventDefault()
