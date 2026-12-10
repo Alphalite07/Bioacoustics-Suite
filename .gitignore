@@ -1,0 +1,35 @@
+# Environments
+.venv/
+venv/
+wsl_env/
+win_env/
+frontend/node_modules/
+
+# User-uploaded data, trained weights & temporary artifacts
+dataset/
+raw_images/*
+!raw_images/.gitkeep
+raw_audio/*
+!raw_audio/.gitkeep
+models/*
+!models/.gitkeep
+behavior_data/*
+!behavior_data/.gitkeep
+*.pth
+*.pt
+*.npy
+*.npz
+*.mp4
+*.avi
+*.wav
+__pycache__/
+.pytest_cache/
+runs/
+extracted_clips/
+ai_images/
+praat_output/
+temp_*.wav
+
+# OS generated files
+.DS_Store
+Thumbs.db
