@@ -10,6 +10,7 @@ export default function RadarTab({ taxonId }) {
     buffer_seconds: 0,
     rms_db: -90,
     peak_hz: 0,
+    tkeo_clicks: 0,
   })
   const [detections, setDetections] = useState([])
   const [error, setError] = useState('')
@@ -19,6 +20,7 @@ export default function RadarTab({ taxonId }) {
   const streamRef = useRef(null)
   const processorRef = useRef(null)
   const canvasRef = useRef(null)
+  const waterfallRef = useRef(null)
 
   const drawWave = (samples) => {
     const canvas = canvasRef.current
@@ -45,6 +47,29 @@ export default function RadarTab({ taxonId }) {
       else ctx.lineTo(x, y)
     })
     ctx.stroke()
+  }
+
+  const drawWaterfallColumn = (specDb) => {
+    const canvas = waterfallRef.current
+    if (!canvas || !specDb?.length) return
+    const ctx = canvas.getContext('2d')
+    const { width, height } = canvas
+    // Shift existing waterfall 3px left
+    const shift = 3
+    const img = ctx.getImageData(shift, 0, width - shift, height)
+    ctx.putImageData(img, 0, 0)
+
+    const bins = specDb.length
+    const binH = height / bins
+    for (let i = 0; i < bins; i++) {
+      const db = specDb[i]
+      // Map [-60, +30] dB to grayscale intensity
+      const norm = Math.max(0, Math.min(1, (db + 55) / 80))
+      const val = Math.round(255 * (1 - norm))
+      ctx.fillStyle = `rgb(${val}, ${val}, ${Math.min(255, val + Math.round(norm * 40))})`
+      const y = height - (i + 1) * binH
+      ctx.fillRect(width - shift, y, shift, Math.ceil(binH))
+    }
   }
 
   const stopRadar = () => {
@@ -118,6 +143,7 @@ export default function RadarTab({ taxonId }) {
         if (msg.type === 'telemetry') {
           setTelemetry(msg)
           drawWave(msg.waveform)
+          drawWaterfallColumn(msg.spectrum_db)
         } else if (msg.type === 'detection') {
           setDetections((prev) => [{ ...msg, ts: new Date().toLocaleTimeString() }, ...prev].slice(0, 20))
         }
@@ -145,9 +171,9 @@ export default function RadarTab({ taxonId }) {
     <div className="space-y-5">
       <div className="panel p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-900">Live Acoustic Radar ({taxonId})</h2>
+          <h2 className="text-sm font-semibold text-zinc-900">Live PAMGuard Acoustic Radar ({taxonId})</h2>
           <p className="text-xs text-zinc-500">
-            Real-time microphone / hydrophone input stream over WebSocket (<code className="font-mono">/ws/radar</code>).
+            Real-time scrolling waterfall spectrogram, oscilloscope, TKEO click impulse counter, and auto-triggered AI classification over <code className="font-mono">/ws/radar</code>.
           </p>
         </div>
 
@@ -179,34 +205,28 @@ export default function RadarTab({ taxonId }) {
       <div className="grid gap-5 lg:grid-cols-12">
         <div className="panel p-4 lg:col-span-7 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="label-caps">Oscilloscope</span>
+            <span className="label-caps">Live Waterfall Spectrogram &amp; Oscilloscope</span>
             <span className="font-mono text-[11px] text-zinc-600">{status}</span>
           </div>
-          <canvas ref={canvasRef} width={680} height={180} className="w-full rounded border border-zinc-200 bg-[#fafafa]" />
+          <canvas ref={waterfallRef} width={680} height={130} className="w-full rounded border border-zinc-200 bg-white" />
+          <canvas ref={canvasRef} width={680} height={110} className="w-full rounded border border-zinc-200 bg-[#fafafa]" />
           <div>
             <div className="mb-1 flex justify-between text-xs">
               <span className="text-zinc-600">Trigger Threshold</span>
               <span className="font-mono tabular-nums text-zinc-900">{dbThreshold} dBFS</span>
             </div>
-            <input
-              type="range"
-              min="-65"
-              max="-5"
-              value={dbThreshold}
-              onChange={(e) => setDbThreshold(Number(e.target.value))}
-              className="w-full accent-zinc-900"
-            />
+            <input type="range" min="-65" max="-5" value={dbThreshold} onChange={(e) => setDbThreshold(Number(e.target.value))} className="w-full accent-zinc-900" />
           </div>
         </div>
 
         <div className="panel p-4 lg:col-span-5 space-y-4">
-          <div className="label-caps">Telemetry</div>
+          <div className="label-caps">Real-Time Telemetry</div>
           <div className="grid grid-cols-2 gap-3">
             {[
               ['RMS Level', `${telemetry.rms_db} dB`],
               ['Peak Freq', `${telemetry.peak_hz} Hz`],
-              ['Frames', telemetry.frames_received],
-              ['Buffer', `${telemetry.buffer_seconds} s`],
+              ['TKEO Clicks/Buf', telemetry.tkeo_clicks ?? 0],
+              ['Buffer / Frames', `${telemetry.buffer_seconds}s · ${telemetry.frames_received}`],
             ].map(([k, v]) => (
               <div key={k} className="panel-muted p-3">
                 <div className="text-[11px] text-zinc-500">{k}</div>

@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import base64
+import csv
 import io
+import json
 import os
+import uuid
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 import librosa
 import numpy as np
 import soundfile as sf
 from scipy.signal import welch
+
+LOGGER_PATH = os.path.join("annotations", "triton_logger.json")
 
 
 def _band_spl_series(
@@ -312,3 +318,77 @@ def zoom_ltsa_window(
             "z": np.round(D_db[::f_step, ::t_step], 2).tolist(),
         },
     }
+
+
+def load_logger_events(log_path: str = LOGGER_PATH) -> list[dict[str, Any]]:
+    """Load Triton Logger Remora timed encounter entries."""
+    if not os.path.exists(log_path):
+        return []
+    with open(log_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return data if isinstance(data, list) else []
+
+
+def add_logger_event(
+    start_sec: float,
+    end_sec: float,
+    category: str,
+    species_or_source: str,
+    call_type: str = "",
+    notes: str = "",
+    deployment: str = "default_deployment",
+    log_path: str = LOGGER_PATH,
+) -> dict[str, Any]:
+    """Append a Triton Logger Remora encounter record."""
+    items = load_logger_events(log_path)
+    entry = {
+        "id": uuid.uuid4().hex[:8],
+        "deployment": deployment or "default_deployment",
+        "start_sec": round(min(float(start_sec), float(end_sec)), 2),
+        "end_sec": round(max(float(start_sec), float(end_sec)), 2),
+        "category": category.strip() or "Biological",
+        "species_or_source": species_or_source.strip() or "Unknown",
+        "call_type": call_type.strip(),
+        "notes": notes.strip(),
+        "logged_at": datetime.now(timezone.utc).isoformat(),
+    }
+    items.append(entry)
+    os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+    with open(log_path, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=2)
+    return entry
+
+
+def delete_logger_event(event_id: str, log_path: str = LOGGER_PATH) -> bool:
+    items = load_logger_events(log_path)
+    new_items = [it for it in items if it.get("id") != event_id]
+    if len(new_items) == len(items):
+        return False
+    os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+    with open(log_path, "w", encoding="utf-8") as f:
+        json.dump(new_items, f, indent=2)
+    return True
+
+
+def export_logger_csv(events: list[dict[str, Any]]) -> str:
+    """Export Triton Logger Remora events to CSV."""
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(
+        ["ID", "Deployment", "Start_Sec", "End_Sec", "Category", "Species_Or_Source", "Call_Type", "Notes", "Logged_At"]
+    )
+    for ev in events:
+        writer.writerow(
+            [
+                ev.get("id", ""),
+                ev.get("deployment", ""),
+                ev.get("start_sec", 0.0),
+                ev.get("end_sec", 0.0),
+                ev.get("category", ""),
+                ev.get("species_or_source", ""),
+                ev.get("call_type", ""),
+                ev.get("notes", ""),
+                ev.get("logged_at", ""),
+            ]
+        )
+    return out.getvalue()

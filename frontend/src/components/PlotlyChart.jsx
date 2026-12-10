@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import Plotly from 'plotly.js-dist-min'
 
 export default function PlotlyChart({
@@ -10,23 +10,47 @@ export default function PlotlyChart({
   onClick = null,
 }) {
   const containerRef = useRef(null)
+  const [isDark, setIsDark] = useState(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
+  )
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const obs = new MutationObserver(() => {
+      setIsDark(document.documentElement.classList.contains('dark'))
+    })
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+    return () => obs.disconnect()
+  }, [])
 
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
 
-    const baseAxis = {
-      gridcolor: '#ecece9',
-      zerolinecolor: '#d4d4d8',
-      linecolor: '#d4d4d8',
-      tickfont: { size: 11, color: '#52525b' },
-      titlefont: { size: 11, color: '#52525b' },
-    }
+    const baseAxis = isDark
+      ? {
+          gridcolor: '#27272a',
+          zerolinecolor: '#3f3f46',
+          linecolor: '#3f3f46',
+          tickfont: { size: 11, color: '#a1a1aa' },
+          titlefont: { size: 11, color: '#d4d4d8' },
+        }
+      : {
+          gridcolor: '#ecece9',
+          zerolinecolor: '#d4d4d8',
+          linecolor: '#d4d4d8',
+          tickfont: { size: 11, color: '#52525b' },
+          titlefont: { size: 11, color: '#52525b' },
+        }
 
     const mergedLayout = {
-      paper_bgcolor: '#ffffff',
-      plot_bgcolor: '#ffffff',
-      font: { color: '#18181b', family: 'Inter, system-ui, -apple-system, sans-serif', size: 11 },
+      paper_bgcolor: isDark ? '#18181b' : '#ffffff',
+      plot_bgcolor: isDark ? '#18181b' : '#ffffff',
+      font: {
+        color: isDark ? '#f4f4f5' : '#18181b',
+        family: 'Inter, system-ui, -apple-system, sans-serif',
+        size: 11,
+      },
       margin: { l: 48, r: 16, t: 32, b: 40 },
       xaxis: { ...baseAxis, ...(layout.xaxis || {}) },
       yaxis: { ...baseAxis, ...(layout.yaxis || {}) },
@@ -64,7 +88,7 @@ export default function PlotlyChart({
         el.removeAllListeners('plotly_click')
       }
     }
-  }, [data, layout, config, onSelected, onClick])
+  }, [data, layout, config, onSelected, onClick, isDark])
 
   return <div ref={containerRef} className={className} />
 }

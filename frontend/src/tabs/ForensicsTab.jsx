@@ -1,13 +1,17 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Download, Loader2, Upload } from 'lucide-react'
 import PlotlyChart from '../components/PlotlyChart'
 
-export default function ForensicsTab({ cmap, taxonId, taxonProfile }) {
-  const [file, setFile] = useState(null)
+export default function ForensicsTab({ cmap, taxonId, taxonProfile, sharedFile = null, onFileChange = null }) {
+  const [file, setFile] = useState(sharedFile || null)
   const [fmaxOverride, setFmaxOverride] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [data, setData] = useState(null)
+
+  useEffect(() => {
+    if (!file && sharedFile) setFile(sharedFile)
+  }, [sharedFile, file])
 
   const runForensics = async (selectedFile) => {
     const f = selectedFile || file
@@ -67,7 +71,10 @@ export default function ForensicsTab({ cmap, taxonId, taxonProfile }) {
               onChange={(e) => {
                 const picked = e.target.files?.[0] || null
                 setFile(picked)
-                if (picked) runForensics(picked)
+                if (picked) {
+                  onFileChange?.(picked)
+                  runForensics(picked)
+                }
               }}
             />
           </label>

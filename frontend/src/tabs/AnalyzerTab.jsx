@@ -3,8 +3,8 @@ import { ArrowRight, Download, Loader2, Upload } from 'lucide-react'
 import PlotlyChart from '../components/PlotlyChart'
 import Galaxy3D from '../components/Galaxy3D'
 
-export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady, onSendToAplose = null }) {
-  const [file, setFile] = useState(null)
+export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady, sharedFile = null, onFileChange = null, onSendToAplose = null }) {
+  const [file, setFile] = useState(sharedFile || null)
   const [silenceThresh, setSilenceThresh] = useState(25)
   const [minLength, setMinLength] = useState(0.15)
   const [minConf, setMinConf] = useState(0)
@@ -16,6 +16,10 @@ export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady, o
   const [result, setResult] = useState(null)
   const [selectedSegIdx, setSelectedSegIdx] = useState(0)
   const [pca, setPca] = useState(null)
+
+  useEffect(() => {
+    if (!file && sharedFile) setFile(sharedFile)
+  }, [sharedFile, file])
 
   useEffect(() => {
     if (!taxonProfile) return
@@ -105,7 +109,9 @@ export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady, o
                 accept=".wav,.mp3,.ogg,.flac,.mp4,.mov,.avi,.mkv,.png,.jpg,.jpeg,.webp"
                 className="hidden"
                 onChange={(e) => {
-                  setFile(e.target.files?.[0] || null)
+                  const picked = e.target.files?.[0] || null
+                  setFile(picked)
+                  if (picked && !picked.name.match(/\.(png|jpg|jpeg|webp)$/i)) onFileChange?.(picked)
                   setResult(null)
                   setError('')
                 }}

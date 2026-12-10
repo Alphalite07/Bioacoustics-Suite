@@ -65,11 +65,15 @@ from .models import AcousticPredictor, pil_to_base64
 from .pam_suite import (
     calibrate_spl_db,
     cluster_signature_whistles,
+    compute_click_bearings_and_snapshots,
     compute_diel_actogram,
     compute_extended_soundscape_indices,
     compute_inter_annotator_agreement,
+    compute_third_octave_bands,
     detect_baleen_moans,
+    detect_gpl_events,
     estimate_tdoa_bearing,
+    generate_demo_encounter_wav,
     parse_aplose_csv,
     parse_raven_selection_table,
 )
@@ -84,7 +88,11 @@ from .praat import (
 from .storage import list_job_history, record_job_history
 from .taxa import TAXA_PROFILES, get_taxon_profile
 from .triton_ltsa import (
+    add_logger_event,
     compute_ltsa_from_files,
+    delete_logger_event,
+    export_logger_csv,
+    load_logger_events,
     load_ltsa_npz_bytes,
     ltsa_npz_bytes,
     zoom_ltsa_window,
@@ -845,6 +853,8 @@ async def analyze_dolphin_audio(
     detect_baleen: bool = Form(False),
     baleen_fmin_hz: float = Form(15.0),
     baleen_fmax_hz: float = Form(600.0),
+    detect_gpl: bool = Form(True),
+    gpl_nu: float = Form(2.5),
     cluster_whistles: bool = Form(True),
     mic_spacing_m: float = Form(0.5),
 ) -> dict[str, Any]:
@@ -904,6 +914,16 @@ async def analyze_dolphin_audio(
         if detect_baleen
         else None
     )
+    gpl_res = (
+        detect_gpl_events(y, sr_int, fmin_hz=baleen_fmin_hz, fmax_hz=max(baleen_fmax_hz, 1200.0), nu=gpl_nu)
+        if detect_gpl
+        else None
+    )
+    clicks_res["clicks"] = compute_click_bearings_and_snapshots(
+        y_raw=y_raw, sr=sr_int, clicks=clicks_res["clicks"], mic_spacing_m=mic_spacing_m
+    )
+    cal_offset = -(sensitivity_dbv + preamp_gain_db) if calibrate_spl else 0.0
+    third_octave = compute_third_octave_bands(y, sr_int, calibration_offset_db=cal_offset)
     cal_spl = (
         calibrate_spl_db(y, sr_int, sensitivity_dbv=sensitivity_dbv, preamp_gain_db=preamp_gain_db)
         if calibrate_spl
@@ -957,6 +977,8 @@ async def analyze_dolphin_audio(
         "clicks_analysis": clicks_res,
         "whistles_analysis": whistle_res,
         "baleen_analysis": baleen_res,
+        "gpl_analysis": gpl_res,
+        "third_octave_bands": third_octave,
         "calibrated_spl": cal_spl,
         "tdoa": tdoa_res,
         "soundscape": soundscape,
@@ -1148,6 +1170,19 @@ async def build_ltsa(
     }
     unique_names = sorted({m["filename"] for m in res["file_map"]})
     actogram = compute_diel_actogram([{"filename": fn, "value": 1.0} for fn in unique_names])
+    # Collapse per-bin file_map into file-level boundaries for LTSA timeline overlays
+    file_boundaries: list[dict[str, Any]] = []
+    for m in res["file_map"]:
+        if file_boundaries and file_boundaries[-1]["filename"] == m["filename"]:
+            file_boundaries[-1]["global_end"] = m["global_end"]
+        else:
+            file_boundaries.append(
+                {
+                    "filename": m["filename"],
+                    "global_start": m["global_start"],
+                    "global_end": m["global_end"],
+                }
+            )
     record_job_history(
         job_id,
         "ltsa",
@@ -1159,6 +1194,7 @@ async def build_ltsa(
         "job_id": job_id,
         **{k: v for k, v in res.items() if k != "file_map"},
         "actogram": actogram,
+        "file_boundaries": file_boundaries,
         "file_segments": [
             {
                 "filename": m["filename"],
@@ -1168,6 +1204,63 @@ async def build_ltsa(
             for m in res["file_map"]
         ],
     }
+
+
+@app.get("/api/ltsa/logger")
+def get_triton_logger() -> dict[str, Any]:
+    return {"events": load_logger_events()}
+
+
+class LoggerEventCreate(BaseModel):
+    start_sec: float
+    end_sec: float
+    category: str = "Biological"
+    species_or_source: str
+    call_type: str = ""
+    notes: str = ""
+    deployment: str = "default_deployment"
+
+
+@app.post("/api/ltsa/logger")
+def create_triton_logger_event(req: LoggerEventCreate) -> dict[str, Any]:
+    entry = add_logger_event(
+        start_sec=req.start_sec,
+        end_sec=req.end_sec,
+        category=req.category,
+        species_or_source=req.species_or_source,
+        call_type=req.call_type,
+        notes=req.notes,
+        deployment=req.deployment,
+    )
+    return {"event": entry}
+
+
+@app.delete("/api/ltsa/logger/{event_id}")
+def remove_triton_logger_event(event_id: str) -> dict[str, Any]:
+    if not delete_logger_event(event_id):
+        raise HTTPException(status_code=404, detail="Logger event not found.")
+    return {"deleted": True, "id": event_id}
+
+
+@app.get("/api/ltsa/logger/export")
+def download_triton_logger_csv() -> Response:
+    csv_text = export_logger_csv(load_logger_events())
+    return Response(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="triton_logger_remora.csv"'},
+    )
+
+
+@app.get("/api/demo/wav")
+def download_demo_encounter_wav(preset: str = Query("hydrophone")) -> Response:
+    """Generate a synthetic multi-signal hydrophone or avian encounter WAV for instant onboarding."""
+    wav_bytes, fname = generate_demo_encounter_wav(preset=preset)
+    return Response(
+        content=wav_bytes,
+        media_type="audio/wav",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 
 
 @app.post("/api/ltsa/load-npz")
@@ -2344,6 +2437,20 @@ async def radar_websocket(ws: WebSocket) -> None:
             step = max(1, len(chunk) // 64)
             wave_preview = [round(float(x), 4) for x in chunk[::step]]
 
+            # Live spectrogram waterfall column (64 bins) + impulse burst count
+            spec_step = max(1, len(fft_mag) // 64)
+            spec_db = [
+                round(float(20.0 * np.log10(max(v, 1e-6))), 1)
+                for v in fft_mag[::spec_step][:64]
+            ]
+            tkeo_clicks = 0
+            if len(chunk) >= 16:
+                psi = (chunk[1:-1].astype(np.float64) ** 2) - (
+                    chunk[:-2].astype(np.float64) * chunk[2:].astype(np.float64)
+                )
+                med_p = float(np.median(np.abs(psi))) + 1e-12
+                tkeo_clicks = int(np.sum(np.abs(psi) > med_p * 35.0) // 4)
+
             await ws.send_json(
                 {
                     "type": "telemetry",
@@ -2352,6 +2459,8 @@ async def radar_websocket(ws: WebSocket) -> None:
                     "rms_db": rms_db,
                     "peak_hz": peak_hz,
                     "waveform": wave_preview,
+                    "spectrum_db": spec_db,
+                    "tkeo_clicks": tkeo_clicks,
                 }
             )
 

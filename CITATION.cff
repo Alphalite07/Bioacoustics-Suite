@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use Bioacoustics Suite in your research, please cite this software."
+title: "Bioacoustics Suite"
+type: software
+authors:
+  - alias: "Alphalite07"
+repository-code: "https://github.com/Alphalite07/Bioacoustics-Suite"
+license: MIT
+keywords:
+  - bioacoustics
+  - passive-acoustic-monitoring
+  - marine-mammals
+  - ltsa
+  - praat
+  - deep-learning

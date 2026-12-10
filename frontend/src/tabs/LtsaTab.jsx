@@ -1,5 +1,5 @@
-import React, { useCallback, useMemo, useState } from 'react'
-import { ArrowRight, Download, FolderOpen, Loader2, Search, SlidersHorizontal, Upload } from 'lucide-react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { ArrowRight, BookmarkPlus, Download, FolderOpen, Loader2, Search, SlidersHorizontal, Trash2, Upload } from 'lucide-react'
 import PlotlyChart from '../components/PlotlyChart'
 
 const PLOTLY_COLORSCALES = {
@@ -21,6 +21,7 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
   const [freqBinHz, setFreqBinHz] = useState(200)
   const [maxFreqHz, setMaxFreqHz] = useState('')
   const [calOffsetDb, setCalOffsetDb] = useState(0)
+  const [logFreq, setLogFreq] = useState(false)
   const [zMin, setZMin] = useState('')
   const [zMax, setZMax] = useState('')
 
@@ -34,7 +35,25 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
   const [zoomLoading, setZoomLoading] = useState(false)
   const [zoomData, setZoomData] = useState(null)
 
+  // Triton Logger Remora state
+  const [loggerEvents, setLoggerEvents] = useState([])
+  const [logCategory, setLogCategory] = useState('Biological')
+  const [logSpecies, setLogSpecies] = useState('Odontocete')
+  const [logCallType, setLogCallType] = useState('Clicks + Whistles')
+  const [logNotes, setLogNotes] = useState('')
+
   const colorscale = PLOTLY_COLORSCALES[cmap] || 'Viridis'
+
+  const refreshLogger = useCallback(() => {
+    fetch('/api/ltsa/logger')
+      .then((r) => r.json())
+      .then((d) => setLoggerEvents(d.events || []))
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    refreshLogger()
+  }, [refreshLogger])
 
   const handleBuild = async (e) => {
     e?.preventDefault()
@@ -145,6 +164,37 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
     }
   }
 
+  const handleAddLoggerEvent = async (e) => {
+    e?.preventDefault()
+    if (!logSpecies.trim()) return
+    try {
+      const res = await fetch('/api/ltsa/logger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          start_sec: Number(zoomStart),
+          end_sec: Number(zoomEnd),
+          category: logCategory,
+          species_or_source: logSpecies,
+          call_type: logCallType,
+          notes: logNotes,
+          deployment: ltsa?.job_id || 'default_deployment',
+        }),
+      })
+      if (res.ok) {
+        setLogNotes('')
+        refreshLogger()
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const handleDeleteLogger = async (id) => {
+    await fetch(`/api/ltsa/logger/${id}`, { method: 'DELETE' })
+    refreshLogger()
+  }
+
   const handleHeatmapClick = useCallback(
     (evt) => {
       const pt = evt?.points?.[0]
@@ -189,27 +239,43 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
     return [trace]
   }, [ltsa, colorscale, zMin, zMax])
 
-  const ltsaHeatmapLayout = useMemo(
-    () => ({
+  const ltsaHeatmapLayout = useMemo(() => {
+    const boundaries = ltsa?.file_boundaries || []
+    const shapes = boundaries.slice(1).map((b) => ({
+      type: 'line',
+      xref: 'x',
+      yref: 'paper',
+      x0: b.global_start,
+      x1: b.global_start,
+      y0: 0,
+      y1: 1,
+      line: { color: '#f59e0b', width: 1.5, dash: 'dash' },
+    }))
+    const annotations = boundaries.slice(0, 12).map((b) => ({
+      x: (b.global_start + b.global_end) / 2,
+      y: 1.04,
+      xref: 'x',
+      yref: 'paper',
+      text: b.filename,
+      showarrow: false,
+      font: { size: 9, color: '#52525b' },
+    }))
+    return {
       title: {
         text: ltsa?.from_npz
           ? `Loaded LTSA Archive (${ltsa.filename})`
-          : 'Triton Long-Term Spectral Average (Click or Box-Select to Zoom-to-Raw)',
+          : 'Triton Long-Term Spectral Average (Click or Drag Box to Zoom-to-Raw)',
         font: { size: 12 },
       },
       xaxis: { title: 'Deployment Time (s)' },
-      yaxis: { title: 'Frequency (Hz)' },
+      yaxis: { title: logFreq ? 'Frequency (Log Hz)' : 'Frequency (Hz)', type: logFreq ? 'log' : 'linear' },
       dragmode: ltsa?.from_npz ? 'zoom' : 'select',
-    }),
-    [ltsa?.from_npz, ltsa?.filename],
-  )
+      shapes,
+      annotations,
+    }
+  }, [ltsa, logFreq])
 
-  const ltsaChartConfig = useMemo(
-    () => ({
-      modeBarButtonsToRemove: ['lasso2d'],
-    }),
-    [],
-  )
+  const ltsaChartConfig = useMemo(() => ({ modeBarButtonsToRemove: ['lasso2d'] }), [])
 
   return (
     <div className="space-y-5">
@@ -217,30 +283,21 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-100 pb-3">
           <div>
             <h2 className="text-sm font-semibold text-zinc-900">
-              Triton LTSA &amp; Soundscape Remoras
+              Triton LTSA &amp; Logger Remora
             </h2>
             <p className="text-xs text-zinc-500">
-              Stream multi-file deployments or open a saved <code className="font-mono">.ltsa.npz</code> to inspect soundscape percentiles, diel actograms, and Zoom-to-Raw audio slices.
+              Stream multi-file hydrophone deployments, view file boundaries, percentiles, and diel actograms, log timed encounters, and Zoom-to-Raw.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              className="btn-secondary"
-            >
+            <button type="button" onClick={() => setShowAdvanced((v) => !v)} className="btn-secondary">
               <SlidersHorizontal className="h-3.5 w-3.5" />
               {showAdvanced ? 'Hide Controls' : 'Resolution & Contrast'}
             </button>
             <label className="btn-secondary">
               <Upload className="h-3.5 w-3.5" />
               <span>Open .ltsa.npz</span>
-              <input
-                type="file"
-                accept=".npz"
-                className="hidden"
-                onChange={(e) => handleLoadNpz(e.target.files?.[0])}
-              />
+              <input type="file" accept=".npz" className="hidden" onChange={(e) => handleLoadNpz(e.target.files?.[0])} />
             </label>
             <label className="btn-secondary">
               <Upload className="h-3.5 w-3.5" />
@@ -258,11 +315,7 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
                 }}
               />
             </label>
-            <button
-              type="submit"
-              disabled={(!files.length && !folderPath.trim()) || loading}
-              className="btn-primary"
-            >
+            <button type="submit" disabled={(!files.length && !folderPath.trim()) || loading} className="btn-primary">
               {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {loading ? 'Streaming...' : 'Build LTSA'}
             </button>
@@ -270,7 +323,7 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
         </div>
 
         <div className="grid gap-3 sm:grid-cols-12 items-center text-xs">
-          <div className="sm:col-span-9 flex items-center gap-2">
+          <div className="sm:col-span-7 flex items-center gap-2">
             <FolderOpen className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
             <input
               type="text"
@@ -284,13 +337,12 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
             />
           </div>
           <label className="sm:col-span-3 flex items-center gap-2 text-zinc-600 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={recursive}
-              onChange={(e) => setRecursive(e.target.checked)}
-              className="accent-zinc-900"
-            />
+            <input type="checkbox" checked={recursive} onChange={(e) => setRecursive(e.target.checked)} className="accent-zinc-900" />
             <span>Include subfolders</span>
+          </label>
+          <label className="sm:col-span-2 flex items-center gap-2 text-zinc-600 cursor-pointer">
+            <input type="checkbox" checked={logFreq} onChange={(e) => setLogFreq(e.target.checked)} className="accent-zinc-900" />
+            <span>Log Freq Axis</span>
           </label>
         </div>
 
@@ -325,9 +377,7 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
       </form>
 
       {error && (
-        <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800">
-          {error}
-        </div>
+        <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800">{error}</div>
       )}
 
       {ltsa && (
@@ -410,19 +460,8 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
               </div>
               <PlotlyChart
                 className="h-52 w-full"
-                data={[
-                  {
-                    type: 'heatmap',
-                    x: ltsa.actogram.hours,
-                    y: ltsa.actogram.dates,
-                    z: ltsa.actogram.matrix,
-                    colorscale: 'YlGnBu',
-                  },
-                ]}
-                layout={{
-                  xaxis: { title: 'Hour of Day (UTC)', dtick: 2 },
-                  yaxis: { title: 'Date' },
-                }}
+                data={[{ type: 'heatmap', x: ltsa.actogram.hours, y: ltsa.actogram.dates, z: ltsa.actogram.matrix, colorscale: 'YlGnBu' }]}
+                layout={{ xaxis: { title: 'Hour of Day (UTC)', dtick: 2 }, yaxis: { title: 'Date' } }}
               />
             </div>
           )}
@@ -435,7 +474,7 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
                     Zoom-to-Raw High-Res STFT Inspector (max 30 s slice)
                   </h3>
                   <p className="text-[11px] text-zinc-500">
-                    Click any time bin or drag a box on the LTSA above, then send the raw slice directly to Dolphin Lab or APLOSE.
+                    Click any time bin or drag a box on the LTSA above, then send the raw slice directly to PAMGuard Workbench or APLOSE Studio.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-end gap-2 text-xs">
@@ -479,7 +518,7 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
                     <div className="flex flex-wrap items-center gap-2">
                       {onSendToDolphin && (
                         <button type="button" onClick={() => handleSendSlice('dolphin')} className="btn-secondary">
-                          <ArrowRight className="h-3.5 w-3.5" /> Send to Dolphin Lab
+                          <ArrowRight className="h-3.5 w-3.5" /> Open in PAMGuard Workbench
                         </button>
                       )}
                       {onSendToAplose && (
@@ -492,15 +531,7 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
 
                   <PlotlyChart
                     className="h-72 w-full"
-                    data={[
-                      {
-                        type: 'heatmap',
-                        x: zoomData.spectrogram.times,
-                        y: zoomData.spectrogram.freqs,
-                        z: zoomData.spectrogram.z,
-                        colorscale,
-                      },
-                    ]}
+                    data={[{ type: 'heatmap', x: zoomData.spectrogram.times, y: zoomData.spectrogram.freqs, z: zoomData.spectrogram.z, colorscale }]}
                     layout={{
                       title: { text: `High-Res Raw Slice (${zoomData.start_sec}s – ${zoomData.end_sec}s · ${zoomData.sample_rate} Hz)`, font: { size: 12 } },
                       xaxis: { title: 'Time (s)' },
@@ -513,6 +544,60 @@ export default function LtsaTab({ cmap = 'viridis', onSendToDolphin = null, onSe
           )}
         </div>
       )}
+
+      {/* Triton Logger Remora (always accessible) */}
+      <div className="panel p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2">
+          <div>
+            <span className="text-xs font-semibold text-zinc-900">Triton Logger Remora ({loggerEvents.length} events)</span>
+            <p className="text-[11px] text-zinc-500">Log biological encounters, vessel transits, or effort boundaries using the active zoom window.</p>
+          </div>
+          <a href="/api/ltsa/logger/export" className="btn-secondary">
+            <Download className="h-3.5 w-3.5" /> Export Logger CSV
+          </a>
+        </div>
+
+        <form onSubmit={handleAddLoggerEvent} className="grid gap-2 sm:grid-cols-6 text-xs">
+          <select value={logCategory} onChange={(e) => setLogCategory(e.target.value)} className="input-field">
+            <option value="Biological">Biological</option>
+            <option value="Vessel">Vessel / Anthrophony</option>
+            <option value="Airgun">Seismic / Airgun</option>
+            <option value="Effort">Effort Start/End</option>
+          </select>
+          <input type="text" value={logSpecies} onChange={(e) => setLogSpecies(e.target.value)} placeholder="Species / Source" className="input-field" />
+          <input type="text" value={logCallType} onChange={(e) => setLogCallType(e.target.value)} placeholder="Call type (e.g. Buzz)" className="input-field" />
+          <input type="text" value={logNotes} onChange={(e) => setLogNotes(e.target.value)} placeholder="Notes (optional)" className="input-field sm:col-span-2" />
+          <button type="submit" className="btn-primary">
+            <BookmarkPlus className="h-3.5 w-3.5" /> Log ({zoomStart}–{zoomEnd}s)
+          </button>
+        </form>
+
+        {loggerEvents.length > 0 && (
+          <div className="overflow-x-auto max-h-48">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-zinc-200 text-zinc-500">
+                <tr><th className="py-1.5 pr-3">Window (s)</th><th className="py-1.5 pr-3">Category</th><th className="py-1.5 pr-3">Species / Source</th><th className="py-1.5 pr-3">Call Type</th><th className="py-1.5 pr-3">Notes</th><th className="py-1.5 text-right">Del</th></tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100 font-mono">
+                {loggerEvents.map((ev) => (
+                  <tr key={ev.id}>
+                    <td className="py-1.5 pr-3 text-zinc-700">{ev.start_sec}–{ev.end_sec}</td>
+                    <td className="py-1.5 pr-3 font-sans">{ev.category}</td>
+                    <td className="py-1.5 pr-3 font-sans font-medium text-zinc-900">{ev.species_or_source}</td>
+                    <td className="py-1.5 pr-3 font-sans text-zinc-600">{ev.call_type}</td>
+                    <td className="py-1.5 pr-3 font-sans text-zinc-500">{ev.notes}</td>
+                    <td className="py-1.5 text-right">
+                      <button type="button" onClick={() => handleDeleteLogger(ev.id)} className="text-zinc-400 hover:text-red-600 cursor-pointer">
+                        <Trash2 className="h-3.5 w-3.5 inline" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

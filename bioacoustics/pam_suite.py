@@ -12,7 +12,7 @@ from typing import Any, Optional
 import librosa
 import numpy as np
 from scipy.cluster.hierarchy import fcluster, linkage
-from scipy.signal import butter, filtfilt
+from scipy.signal import butter, sosfiltfilt
 from scipy.spatial.distance import squareform
 
 from .dolphin import compute_soundscape_indices
@@ -78,8 +78,10 @@ def detect_baleen_moans(
         hi = min(nyq * 0.92, lo + 200.0)
 
     if len(y_arr) > 32 and hi < nyq * 0.95:
-        b, a = butter(4, [lo / nyq, hi / nyq], btype="band", analog=False)
-        y_filt = filtfilt(b, a, y_arr).astype(np.float32)
+        sos = butter(4, [lo / nyq, hi / nyq], btype="band", analog=False, output="sos")
+        y_filt = sosfiltfilt(sos, y_arr).astype(np.float32)
+        if not np.isfinite(y_filt).all():
+            y_filt = y_arr
     else:
         y_filt = y_arr
 
@@ -602,3 +604,270 @@ def compute_inter_annotator_agreement(annotations: list[dict[str, Any]]) -> dict
         "mean_iou": round(float(np.mean(ious)), 3),
         "note": f"Compared {n} overlapping box pairs between '{a1}' and '{a2}'.",
     }
+
+
+def detect_gpl_events(
+    y: np.ndarray,
+    sr: int,
+    fmin_hz: float = 15.0,
+    fmax_hz: float = 1200.0,
+    nu: float = 2.5,
+    snr_db: float = 7.0,
+    min_dur_ms: float = 150.0,
+) -> dict[str, Any]:
+    """
+    PAMGuard Generalised Power Law (GPL) Detector:
+    Whitens each frequency bin by its median background floor, raises normalized
+    magnitude to power `nu`, and integrates across the target band to surface
+    faint baleen whale calls and unstructured marine signals in noisy oceans.
+    """
+    y_arr = np.asarray(y, dtype=np.float32)
+    if y_arr.ndim > 1:
+        y_arr = np.mean(y_arr, axis=0)
+    if len(y_arr) < 128:
+        return {"event_count": 0, "events": [], "gpl_curve": {"times": [], "db": []}}
+
+    nyq = sr * 0.5
+    lo = max(5.0, min(float(fmin_hz), nyq * 0.45))
+    hi = min(float(fmax_hz), nyq * 0.95)
+    if hi <= lo + 10.0:
+        hi = min(nyq * 0.95, lo + 250.0)
+
+    n_fft = min(2048 if sr >= 8000 else 1024, max(256, len(y_arr)))
+    hop = max(64, n_fft // 4)
+    S = np.abs(librosa.stft(y_arr, n_fft=n_fft, hop_length=hop, window="hann"))
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=n_fft)
+    times = librosa.frames_to_time(np.arange(S.shape[1]), sr=sr, hop_length=hop)
+
+    mask = (freqs >= lo) & (freqs <= hi)
+    if not np.any(mask):
+        mask = np.ones_like(freqs, dtype=bool)
+    band_freqs = freqs[mask]
+    band_S = S[mask, :]
+
+    bg_floor = np.median(band_S, axis=1, keepdims=True) + 1e-12
+    whitened = band_S / bg_floor
+    gpl_energy = np.sum(whitened ** max(1.0, float(nu)), axis=0)
+    gpl_floor = float(np.median(gpl_energy)) + 1e-12
+    gpl_db = 10.0 * np.log10(np.maximum(gpl_energy, 1e-12) / gpl_floor)
+
+    active = gpl_db >= float(snr_db)
+    min_frames = max(2, int((min_dur_ms / 1000.0) / (hop / float(sr))))
+
+    events: list[dict[str, Any]] = []
+    in_seg = False
+    s_i = 0
+
+    def _emit(i0: int, i1: int) -> None:
+        if i1 - i0 < min_frames:
+            return
+        seg_w = whitened[:, i0:i1]
+        mean_prof = np.mean(seg_w, axis=1)
+        peak_f = float(band_freqs[int(np.argmax(mean_prof))])
+        t0 = float(times[i0])
+        t1 = float(times[i1 - 1])
+        events.append(
+            {
+                "id": len(events) + 1,
+                "start_sec": round(t0, 3),
+                "end_sec": round(t1, 3),
+                "duration_ms": round((t1 - t0) * 1000.0, 1),
+                "peak_freq_hz": round(peak_f, 1),
+                "gpl_peak_db": round(float(np.max(gpl_db[i0:i1])), 2),
+                "detector": "GPL",
+            }
+        )
+
+    for idx, flag in enumerate(active):
+        if flag and not in_seg:
+            in_seg = True
+            s_i = idx
+        elif not flag and in_seg:
+            in_seg = False
+            _emit(s_i, idx)
+    if in_seg:
+        _emit(s_i, len(active))
+
+    step = max(1, len(times) // 240)
+    return {
+        "event_count": len(events),
+        "events": events,
+        "fmin_hz": round(lo, 1),
+        "fmax_hz": round(hi, 1),
+        "nu": float(nu),
+        "gpl_curve": {
+            "times": [round(float(t), 3) for t in times[::step]],
+            "db": [round(float(v), 2) for v in gpl_db[::step]],
+        },
+    }
+
+
+def compute_third_octave_bands(
+    y: np.ndarray, sr: int, calibration_offset_db: float = 0.0
+) -> list[dict[str, Any]]:
+    """Compute ANSI/IEC 1/3-octave soundscape band levels up to Nyquist."""
+    y_arr = np.asarray(y, dtype=np.float32)
+    if y_arr.ndim > 1:
+        y_arr = np.mean(y_arr, axis=0)
+    if len(y_arr) < 64:
+        return []
+
+    n_fft = min(8192, max(512, len(y_arr)))
+    S = np.abs(librosa.stft(y_arr, n_fft=n_fft, hop_length=n_fft // 2))
+    psd = np.mean((S / float(n_fft)) ** 2, axis=1)
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=n_fft)
+
+    nyq = sr * 0.5
+    # Standard ANSI 1/3-octave indices relative to 1 kHz (k = -16..15 -> 25 Hz .. 31.5 kHz)
+    bands: list[dict[str, Any]] = []
+    factor = 2.0 ** (1.0 / 6.0)
+    for k in range(-16, 17):
+        fc = 1000.0 * (2.0 ** (k / 3.0))
+        flo = fc / factor
+        fhi = fc * factor
+        if fhi > nyq:
+            break
+        mask = (freqs >= flo) & (freqs <= fhi)
+        if not np.any(mask):
+            continue
+        band_power = float(np.sum(psd[mask]))
+        spl_db = 10.0 * math.log10(max(band_power, 1e-16)) + float(calibration_offset_db)
+        bands.append(
+            {
+                "center_hz": round(fc, 1),
+                "low_hz": round(flo, 1),
+                "high_hz": round(fhi, 1),
+                "spl_db": round(spl_db, 2),
+            }
+        )
+    return bands
+
+
+def compute_click_bearings_and_snapshots(
+    y_raw: np.ndarray,
+    sr: int,
+    clicks: list[dict[str, Any]],
+    mic_spacing_m: float = 0.5,
+    speed_of_sound_mps: float = 1500.0,
+    max_clicks: int = 200,
+) -> list[dict[str, Any]]:
+    """
+    Enrich detected clicks with PAMGuard-style individual pulse waveform/spectrum
+    snapshots plus per-click GCC-PHAT bearing (for Bearing-Time Display when 2+ channels exist).
+    """
+    arr = np.asarray(y_raw, dtype=np.float32)
+    is_stereo = arr.ndim > 1
+    if is_stereo and arr.shape[0] > arr.shape[1] and arr.shape[1] <= 16:
+        arr = arr.T
+    mono = np.mean(arr, axis=0) if is_stereo else arr
+    has_two_ch = is_stereo and arr.shape[0] >= 2
+
+    half_win = max(24, int(sr * 0.0012))
+    out: list[dict[str, Any]] = []
+
+    for c in clicks[:max_clicks]:
+        c_idx = int(round(float(c["time_sec"]) * sr))
+        s_i = max(0, c_idx - half_win)
+        e_i = min(len(mono), c_idx + half_win)
+        seg = mono[s_i:e_i]
+
+        if len(seg) >= 16:
+            spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
+            spec_db = 20.0 * np.log10(np.maximum(spec, 1e-9) / max(float(np.max(spec)), 1e-9))
+            freqs_khz = np.fft.rfftfreq(len(seg), d=1.0 / sr) / 1000.0
+            f_step = max(1, len(freqs_khz) // 48)
+            w_step = max(1, len(seg) // 64)
+            wf = [round(float(v), 4) for v in seg[::w_step]]
+            sp_f = [round(float(f), 2) for f in freqs_khz[::f_step]]
+            sp_db = [round(float(d), 1) for d in spec_db[::f_step]]
+        else:
+            wf, sp_f, sp_db = [], [], []
+
+        bearing_deg: Optional[float] = None
+        if has_two_ch and (e_i - s_i) >= 16:
+            sub_pair = arr[:2, s_i:e_i]
+            tdoa = estimate_tdoa_bearing(
+                sub_pair, sr, mic_spacing_m=mic_spacing_m, speed_of_sound_mps=speed_of_sound_mps
+            )
+            if tdoa.get("stereo_available"):
+                bearing_deg = tdoa["bearing_deg"]
+
+        out.append(
+            {
+                **c,
+                "bearing_deg": bearing_deg,
+                "waveform_snippet": wf,
+                "spectrum_khz": sp_f,
+                "spectrum_db": sp_db,
+            }
+        )
+    return out
+
+
+def generate_demo_encounter_wav(preset: str = "hydrophone") -> tuple[bytes, str]:
+    """
+    Synthesize a realistic, copyright-free multi-signal encounter WAV for instant onboarding:
+    - 'hydrophone': 96 kHz dolphin clicks, feeding buzz, upsweep & convex whistles, baleen moan, ocean noise
+    - 'avian': 44.1 kHz multi-syllable songbird phrases & rapid trill
+    """
+    import soundfile as sf
+
+    rng = np.random.default_rng(7)
+    if preset == "avian":
+        sr = 44100
+        dur = 3.5
+        t = np.linspace(0, dur, int(sr * dur), endpoint=False)
+        y = rng.normal(0, 0.004, len(t)).astype(np.float32)
+        # 3 song phrases + trill
+        for start, f0, f1 in [(0.3, 2800, 4400), (1.1, 4600, 3100), (2.0, 3200, 5200)]:
+            i0, i1 = int(start * sr), int((start + 0.35) * sr)
+            tt = t[i0:i1] - t[i0]
+            env = np.hanning(len(tt))
+            freq = f0 + (f1 - f0) * (tt / 0.35)
+            y[i0:i1] += (0.45 * env * np.sin(2 * np.pi * freq * tt)).astype(np.float32)
+        # Rapid trill at 2.6 - 3.2s
+        for k in range(8):
+            i0 = int((2.6 + k * 0.07) * sr)
+            i1 = i0 + int(0.04 * sr)
+            tt = t[i0:i1] - t[i0]
+            y[i0:i1] += (0.4 * np.hanning(len(tt)) * np.sin(2 * np.pi * (4200 + 800 * (k % 2)) * tt)).astype(np.float32)
+        buf = io.BytesIO()
+        sf.write(buf, np.clip(y, -0.98, 0.98), sr, format="WAV")
+        return buf.getvalue(), "demo_avian_song_44k.wav"
+
+    # Hydrophone cetacean encounter (96 kHz)
+    sr = 96000
+    dur = 4.0
+    t = np.linspace(0, dur, int(sr * dur), endpoint=False)
+    y = rng.normal(0, 0.005, len(t)).astype(np.float32)
+
+    # 1. Low-frequency baleen moan (55 -> 42 Hz, 0.2 - 1.1 s)
+    i0, i1 = int(0.2 * sr), int(1.1 * sr)
+    tt = t[i0:i1] - t[i0]
+    y[i0:i1] += (0.28 * np.hanning(len(tt)) * np.sin(2 * np.pi * (55 - 12 * tt) * tt)).astype(np.float32)
+
+    # 2. Upsweep signature whistle (6 -> 15 kHz, 1.0 - 1.7 s)
+    i0, i1 = int(1.0 * sr), int(1.7 * sr)
+    tt = t[i0:i1] - t[i0]
+    y[i0:i1] += (0.35 * np.hanning(len(tt)) * np.sin(2 * np.pi * (6000 + 6500 * tt) * tt)).astype(np.float32)
+
+    # 3. Convex inverted-U whistle (2.1 - 2.8 s)
+    i0, i1 = int(2.1 * sr), int(2.8 * sr)
+    tt = t[i0:i1] - t[i0]
+    f_conv = 9000 + 4500 * np.sin(np.pi * tt / 0.7)
+    phase = 2 * np.pi * np.cumsum(f_conv) / sr
+    y[i0:i1] += (0.35 * np.hanning(len(tt)) * np.sin(phase)).astype(np.float32)
+
+    # 4. Echolocation click train (0.4 - 1.4 s @ ~55 ms ICI) + terminal feeding buzz (3.0 - 3.45 s @ 7 ms ICI)
+    click_times = list(np.arange(0.4, 1.4, 0.055)) + list(np.arange(3.0, 3.45, 0.007))
+    pulse_len = int(0.00035 * sr)
+    pt = np.linspace(0, pulse_len / sr, pulse_len, endpoint=False)
+    click_pulse = (0.75 * np.hanning(pulse_len) * np.sin(2 * np.pi * 36000 * pt)).astype(np.float32)
+    for ct in click_times:
+        idx = int(ct * sr)
+        if idx + pulse_len < len(y):
+            y[idx : idx + pulse_len] += click_pulse
+
+    buf = io.BytesIO()
+    sf.write(buf, np.clip(y, -0.98, 0.98), sr, format="WAV")
+    return buf.getvalue(), "demo_cetacean_encounter_96k.wav"

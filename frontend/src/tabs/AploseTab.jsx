@@ -27,7 +27,23 @@ const STATUS_STYLE = {
   pending: { line: '#2563eb', fill: 'rgba(37, 99, 235, 0.14)', badge: 'bg-blue-50 text-blue-700 border-blue-200' },
 }
 
-export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', handoff = null, onRefreshStatus }) {
+const DEFAULT_TAGS = [
+  'echolocation_click',
+  'feeding_buzz',
+  'signature_whistle',
+  'baleen_moan',
+  'vessel_noise',
+  'avian_song',
+]
+
+export default function AploseTab({
+  cmap = 'viridis',
+  taxonId = 'universal',
+  handoff = null,
+  sharedFile = null,
+  onFileChange = null,
+  onRefreshStatus,
+}) {
   const [campaigns, setCampaigns] = useState(['default_campaign'])
   const [campaign, setCampaign] = useState('default_campaign')
   const [newCampaign, setNewCampaign] = useState('')
@@ -36,12 +52,13 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
   const [phase, setPhase] = useState('annotation')
   const [showAdvanced, setShowAdvanced] = useState(false)
 
-  const [file, setFile] = useState(null)
+  const [file, setFile] = useState(sharedFile || null)
   const [nFft, setNFft] = useState(2048)
   const [overlap, setOverlap] = useState(0.75)
   const [fmaxHz, setFmaxHz] = useState('')
   const [zMin, setZMin] = useState('')
   const [zMax, setZMax] = useState('')
+  const [playbackRate, setPlaybackRate] = useState(1.0)
 
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -58,7 +75,8 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
   const [boxEnd, setBoxEnd] = useState(0.5)
   const [boxFmin, setBoxFmin] = useState(1000)
   const [boxFmax, setBoxFmax] = useState(12000)
-  const [label, setLabel] = useState('whistle')
+  const [label, setLabel] = useState('signature_whistle')
+  const [quickTags, setQuickTags] = useState(DEFAULT_TAGS)
   const [annType, setAnnType] = useState('strong')
   const [confidence, setConfidence] = useState(5)
   const [comment, setComment] = useState('')
@@ -95,6 +113,12 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
   useEffect(() => {
     loadAnnotations(campaign, specData?.filename || '')
   }, [campaign, specData?.filename, loadAnnotations])
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = Number(playbackRate)
+    }
+  }, [playbackRate, specData])
 
   const computeSpec = useCallback(
     async (targetFile) => {
@@ -135,6 +159,10 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
     }
   }, [handoff?.nonce])
 
+  useEffect(() => {
+    if (!file && sharedFile) setFile(sharedFile)
+  }, [sharedFile, file])
+
   const handleComputeSpec = (e) => {
     e?.preventDefault()
     computeSpec(file)
@@ -157,6 +185,8 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
     setSaving(true)
     setError('')
     try {
+      const cleanLbl = label.trim()
+      if (!quickTags.includes(cleanLbl)) setQuickTags((p) => [cleanLbl, ...p.slice(0, 9)])
       const res = await fetch(
         `/api/aplose/campaigns/${encodeURIComponent(campaign)}/annotations`,
         {
@@ -169,7 +199,7 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
             end_time: annType === 'weak' ? specData.duration_sec : Number(boxEnd),
             min_freq: annType === 'weak' ? specData.fmin_hz : Number(boxFmin),
             max_freq: annType === 'weak' ? specData.fmax_hz : Number(boxFmax),
-            label: label.trim(),
+            label: cleanLbl,
             annotation_type: annType,
             annotator,
             phase,
@@ -191,8 +221,8 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
     }
   }
 
-  const handleStatusChange = useCallback(
-    async (annId, newStatus) => {
+  const handlePatchAnnotation = useCallback(
+    async (annId, bodyObj) => {
       setError('')
       try {
         const res = await fetch(
@@ -200,7 +230,7 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
           {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: newStatus, phase: 'verification' }),
+            body: JSON.stringify(bodyObj),
           },
         )
         if (!res.ok) {
@@ -304,7 +334,6 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
     }
   }
 
-  // Keyboard shortcuts (A = accept first pending, R = reject first pending)
   useEffect(() => {
     const onKey = (e) => {
       const tag = e.target?.tagName?.toLowerCase()
@@ -313,15 +342,21 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
       if (!firstPending) return
       if (e.key.toLowerCase() === 'a') {
         e.preventDefault()
-        handleStatusChange(firstPending.id, 'accepted')
+        handlePatchAnnotation(firstPending.id, { status: 'accepted', phase: 'verification' })
       } else if (e.key.toLowerCase() === 'r') {
         e.preventDefault()
-        handleStatusChange(firstPending.id, 'rejected')
+        handlePatchAnnotation(firstPending.id, { status: 'rejected', phase: 'verification' })
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [annotations, handleStatusChange])
+  }, [annotations, handlePatchAnnotation])
+
+  const verifiedCount = useMemo(
+    () => annotations.filter((a) => a.status === 'accepted' || a.status === 'rejected').length,
+    [annotations],
+  )
+  const progressPct = annotations.length ? Math.round((verifiedCount / annotations.length) * 100) : 0
 
   const visibleAnnotations = useMemo(() => {
     if (statusFilter === 'all') return annotations
@@ -416,10 +451,10 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-100 pb-3">
           <div>
             <h2 className="text-sm font-semibold text-zinc-900">
-              OSmOSE APLOSE Annotation &amp; Verification Workbench
+              OSmOSE APLOSE Annotation &amp; Verification Studio
             </h2>
             <p className="text-xs text-zinc-500">
-              Draw time-frequency boxes, import Raven Pro tables, verify AI detections (press <kbd className="rounded border px-1 font-mono text-[10px]">A</kbd> / <kbd className="rounded border px-1 font-mono text-[10px]">R</kbd>), and export to Praat TextGrid or ResNet-18 training sets.
+              Click quick-label chips, drag boxes on the spectrogram, verify AI detections (<kbd className="rounded border px-1 font-mono text-[10px]">A</kbd> / <kbd className="rounded border px-1 font-mono text-[10px]">R</kbd>), and export to CSV, Raven, TextGrid, or ResNet-18.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -430,12 +465,7 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
             <label className="btn-secondary">
               <Upload className="h-3.5 w-3.5" />
               <span>Import Raven/CSV</span>
-              <input
-                type="file"
-                accept=".txt,.tsv,.csv"
-                className="hidden"
-                onChange={(e) => handleImportTable(e.target.files?.[0])}
-              />
+              <input type="file" accept=".txt,.tsv,.csv" className="hidden" onChange={(e) => handleImportTable(e.target.files?.[0])} />
             </label>
             <label className="btn-secondary">
               <Upload className="h-3.5 w-3.5" />
@@ -445,7 +475,9 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
                 accept=".wav,.flac,.ogg,.mp3,.mp4"
                 className="hidden"
                 onChange={(e) => {
-                  setFile(e.target.files?.[0] || null)
+                  const picked = e.target.files?.[0] || null
+                  setFile(picked)
+                  if (picked) onFileChange?.(picked)
                   setSpecData(null)
                   setError('')
                 }}
@@ -492,7 +524,7 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
             <input type="text" value={annotator} onChange={(e) => setAnnotator(e.target.value)} className="input-field w-full" />
           </label>
           <label className="block">
-            <span className="mb-1 block text-[11px] text-zinc-500">Mode</span>
+            <span className="mb-1 block text-[11px] text-zinc-500">Workflow Phase</span>
             <select value={phase} onChange={(e) => setPhase(e.target.value)} className="input-field w-full">
               <option value="annotation">Annotation</option>
               <option value="verification">Verification</option>
@@ -509,9 +541,7 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
             <label className="block">
               <span className="mb-1 block text-[11px] text-zinc-500">N_FFT</span>
               <select value={nFft} onChange={(e) => setNFft(Number(e.target.value))} className="input-field w-full font-mono">
-                {[512, 1024, 2048, 4096].map((n) => (
-                  <option key={n} value={n}>{n}</option>
-                ))}
+                {[512, 1024, 2048, 4096].map((n) => (<option key={n} value={n}>{n}</option>))}
               </select>
             </label>
             <label className="block">
@@ -553,9 +583,9 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
             />
 
             <div className="flex flex-wrap items-center justify-between gap-4 border-t border-zinc-100 pt-3">
-              <div className="flex flex-wrap items-center gap-6">
+              <div className="flex flex-wrap items-center gap-5">
                 <div>
-                  <div className="label-caps mb-1">Native Speed (Live Playhead)</div>
+                  <div className="label-caps mb-1">Audio ({playbackRate}x Speed · Live Playhead)</div>
                   <audio
                     ref={audioRef}
                     controls
@@ -566,20 +596,50 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
                   />
                 </div>
                 <div>
+                  <div className="label-caps mb-1">Speed</div>
+                  <div className="flex gap-1">
+                    {[0.25, 0.5, 1.0, 2.0].map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setPlaybackRate(r)}
+                        className={`rounded border px-2 py-1 font-mono text-[11px] cursor-pointer ${
+                          playbackRate === r ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-300 bg-white text-zinc-700'
+                        }`}
+                      >
+                        {r}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
                   <div className="label-caps mb-1">0.2x Time-Expanded</div>
                   <audio controls src={specData.expanded_audio_b64} className="h-8" />
                 </div>
               </div>
               <div className="font-mono text-[11px] text-zinc-500">
-                {specData.duration_sec}s · {(specData.sample_rate / 1000).toFixed(1)} kHz · Nyq {(specData.nyquist_hz / 1000).toFixed(1)} kHz
+                {specData.duration_sec}s · {(specData.sample_rate / 1000).toFixed(1)} kHz
               </div>
             </div>
           </div>
 
           <form onSubmit={handleAddAnnotation} className="panel p-4 space-y-3">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-2">
-              <span className="text-xs font-semibold text-zinc-900">Create Box / Weak Annotation</span>
-              <span className="text-[11px] text-zinc-500">Drag a rectangle on the spectrogram above or refine bounds below</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2">
+              <span className="text-xs font-semibold text-zinc-900">Quick-Label Chips &amp; Box Bounds</span>
+              <div className="flex flex-wrap gap-1.5">
+                {quickTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setLabel(tag)}
+                    className={`rounded border px-2 py-0.5 font-mono text-[11px] cursor-pointer ${
+                      label === tag ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-300 bg-zinc-50 text-zinc-700 hover:bg-white'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-4 lg:grid-cols-9 text-xs">
@@ -608,7 +668,7 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
               </label>
               <label className="block">
                 <span className="mb-1 block text-[11px] text-zinc-500">Label</span>
-                <input type="text" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="whistle" className="input-field w-full" />
+                <input type="text" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="whistle" className="input-field w-full font-mono" />
               </label>
               <label className="block">
                 <span className="mb-1 block text-[11px] text-zinc-500">Conf (1–5)</span>
@@ -632,7 +692,7 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-3">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs font-semibold text-zinc-900">
-              Campaign Annotations ({visibleAnnotations.length})
+              Campaign Verification ({verifiedCount}/{annotations.length} · {progressPct}%)
             </span>
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="input-field text-[11px]">
               <option value="all">All Statuses</option>
@@ -653,31 +713,24 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
                 <Sparkles className="h-3.5 w-3.5" /> AI Priority Sort
               </button>
             )}
-            <a href={`/api/aplose/campaigns/${encodeURIComponent(campaign)}/export/csv`} className="btn-secondary">
-              <Download className="h-3.5 w-3.5" /> APLOSE CSV
-            </a>
-            <a href={`/api/aplose/campaigns/${encodeURIComponent(campaign)}/export/raven`} className="btn-secondary">
-              <Download className="h-3.5 w-3.5" /> Raven TSV
-            </a>
-            <a href={`/api/aplose/campaigns/${encodeURIComponent(campaign)}/export/textgrid`} className="btn-secondary">
-              <Download className="h-3.5 w-3.5" /> Praat TextGrid
-            </a>
-            <button
-              type="button"
-              onClick={handleCropToTraining}
-              disabled={!specData?.session_id || !annotations.length || cropping}
-              className="btn-primary"
-            >
+            <a href={`/api/aplose/campaigns/${encodeURIComponent(campaign)}/export/csv`} className="btn-secondary"><Download className="h-3.5 w-3.5" /> APLOSE CSV</a>
+            <a href={`/api/aplose/campaigns/${encodeURIComponent(campaign)}/export/raven`} className="btn-secondary"><Download className="h-3.5 w-3.5" /> Raven TSV</a>
+            <a href={`/api/aplose/campaigns/${encodeURIComponent(campaign)}/export/textgrid`} className="btn-secondary"><Download className="h-3.5 w-3.5" /> TextGrid</a>
+            <button type="button" onClick={handleCropToTraining} disabled={!specData?.session_id || !annotations.length || cropping} className="btn-primary">
               {cropping ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Scissors className="h-3.5 w-3.5" />}
               Crop to Training ({taxonId})
             </button>
           </div>
         </div>
 
+        {annotations.length > 0 && (
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
+            <div className="h-full bg-emerald-600 transition-all" style={{ width: `${progressPct}%` }} />
+          </div>
+        )}
+
         {visibleAnnotations.length === 0 ? (
-          <p className="text-xs text-zinc-500">
-            No annotations recorded in campaign <span className="font-mono">{campaign}</span> yet.
-          </p>
+          <p className="text-xs text-zinc-500">No annotations recorded in campaign <span className="font-mono">{campaign}</span> yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -686,9 +739,9 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
                   <th className="py-2 pr-3 font-medium">File</th>
                   <th className="py-2 pr-3 font-medium">Time (s)</th>
                   <th className="py-2 pr-3 font-medium">Freq (Hz)</th>
-                  <th className="py-2 pr-3 font-medium">Label</th>
+                  <th className="py-2 pr-3 font-medium">Label (Editable)</th>
                   <th className="py-2 pr-3 font-medium">Annotator</th>
-                  <th className="py-2 pr-3 font-medium">Uncertainty</th>
+                  <th className="py-2 pr-3 font-medium">Score</th>
                   <th className="py-2 pr-3 font-medium">Status</th>
                   <th className="py-2 font-medium text-right">Verify / Actions</th>
                 </tr>
@@ -701,27 +754,29 @@ export default function AploseTab({ cmap = 'viridis', taxonId = 'universal', han
                       <td className="py-2 pr-3 font-sans text-zinc-700">{a.filename}</td>
                       <td className="py-2 pr-3 text-zinc-700">{a.start_time}–{a.end_time}</td>
                       <td className="py-2 pr-3 text-zinc-700">{a.min_freq}–{a.max_freq}</td>
-                      <td className="py-2 pr-3 font-sans font-medium text-zinc-900">{a.label}</td>
+                      <td className="py-2 pr-3 font-sans">
+                        <input
+                          type="text"
+                          defaultValue={a.label}
+                          onBlur={(e) => {
+                            const val = e.target.value.trim()
+                            if (val && val !== a.label) handlePatchAnnotation(a.id, { label: val })
+                          }}
+                          className="w-36 rounded border border-transparent bg-transparent px-1.5 py-0.5 font-medium text-zinc-900 hover:border-zinc-300 focus:border-zinc-900 focus:bg-white focus:outline-none"
+                        />
+                      </td>
                       <td className="py-2 pr-3 font-sans text-zinc-500">{a.annotator}</td>
                       <td className="py-2 pr-3 text-zinc-500">
                         {a.uncertainty !== undefined ? `${Math.round(a.uncertainty * 100)}%` : `${a.confidence}/5`}
                       </td>
                       <td className="py-2 pr-3 font-sans">
-                        <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium ${st.badge}`}>
-                          {a.status}
-                        </span>
+                        <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium ${st.badge}`}>{a.status}</span>
                       </td>
                       <td className="py-2 text-right font-sans">
                         <div className="inline-flex items-center gap-1">
-                          <button type="button" title="Accept (A)" onClick={() => handleStatusChange(a.id, 'accepted')} className="rounded border border-emerald-300 bg-white p-1 text-emerald-700 hover:bg-emerald-50 cursor-pointer">
-                            <Check className="h-3 w-3" />
-                          </button>
-                          <button type="button" title="Reject (R)" onClick={() => handleStatusChange(a.id, 'rejected')} className="rounded border border-red-300 bg-white p-1 text-red-700 hover:bg-red-50 cursor-pointer">
-                            <X className="h-3 w-3" />
-                          </button>
-                          <button type="button" title="Delete" onClick={() => handleDelete(a.id)} className="rounded border border-zinc-300 bg-white p-1 text-zinc-600 hover:bg-zinc-100 cursor-pointer">
-                            <Trash2 className="h-3 w-3" />
-                          </button>
+                          <button type="button" title="Accept (A)" onClick={() => handlePatchAnnotation(a.id, { status: 'accepted', phase: 'verification' })} className="rounded border border-emerald-300 bg-white p-1 text-emerald-700 hover:bg-emerald-50 cursor-pointer"><Check className="h-3 w-3" /></button>
+                          <button type="button" title="Reject (R)" onClick={() => handlePatchAnnotation(a.id, { status: 'rejected', phase: 'verification' })} className="rounded border border-red-300 bg-white p-1 text-red-700 hover:bg-red-50 cursor-pointer"><X className="h-3 w-3" /></button>
+                          <button type="button" title="Delete" onClick={() => handleDelete(a.id)} className="rounded border border-zinc-300 bg-white p-1 text-zinc-600 hover:bg-zinc-100 cursor-pointer"><Trash2 className="h-3 w-3" /></button>
                         </div>
                       </td>
                     </tr>

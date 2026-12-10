@@ -9,15 +9,16 @@ from typing import Any, Optional
 
 import librosa
 import numpy as np
-from scipy.signal import butter, filtfilt, find_peaks, medfilt
+from scipy.signal import butter, find_peaks, medfilt, sosfiltfilt
 
 
 def _highpass(y: np.ndarray, sr: int, cutoff_hz: float) -> np.ndarray:
     nyq = 0.5 * sr
     if cutoff_hz <= 0 or cutoff_hz >= nyq * 0.95 or len(y) < 16:
         return y
-    b, a = butter(4, cutoff_hz / nyq, btype="high", analog=False)
-    return filtfilt(b, a, y)
+    sos = butter(4, cutoff_hz / nyq, btype="high", analog=False, output="sos")
+    out = sosfiltfilt(sos, y)
+    return out if np.isfinite(out).all() else y
 
 
 def _tkeo(x: np.ndarray) -> np.ndarray:

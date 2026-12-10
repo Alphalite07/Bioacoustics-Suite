@@ -940,3 +940,84 @@ def test_universal_ml_photos_zip_hf_and_tabular(tmp_path, monkeypatch):
     assert tr_tab.status_code == 200 and tr_tab.json()["val_acc"] >= 0.8
     pr_tab = client.post("/api/ml/tabular/predict", files={"file": ("beh.csv", csv_bytes, "text/csv")})
     assert pr_tab.status_code == 200 and pr_tab.json()["count"] == 12
+
+
+def test_gpl_third_octave_click_btd_logger_and_demo(tmp_path, monkeypatch):
+    from bioacoustics.pam_suite import (
+        compute_click_bearings_and_snapshots,
+        compute_third_octave_bands,
+        detect_gpl_events,
+        generate_demo_encounter_wav,
+    )
+    from bioacoustics.triton_ltsa import (
+        add_logger_event,
+        delete_logger_event,
+        export_logger_csv,
+        load_logger_events,
+    )
+    import bioacoustics.api as api_mod
+    import bioacoustics.triton_ltsa as ltsa_mod
+
+    # 1. Demo encounter WAV generator + GPL + 1/3-octave + click snapshots
+    demo_bytes, demo_name = generate_demo_encounter_wav("hydrophone")
+    assert demo_name.endswith(".wav") and len(demo_bytes) > 10000
+
+    import librosa
+    y, sr = librosa.load(io.BytesIO(demo_bytes), sr=None)
+    assert sr == 96000
+    gpl = detect_gpl_events(y, sr, fmin_hz=20.0, fmax_hz=1200.0, snr_db=5.0)
+    assert gpl["event_count"] >= 1
+
+    octs = compute_third_octave_bands(y, sr)
+    assert len(octs) >= 15
+
+    clicks = detect_dolphin_clicks(y, sr, highpass_hz=10000.0)
+    assert clicks["click_count"] >= 10
+    assert clicks["buzz_count"] >= 5
+
+    # Stereo click BTD snapshots
+    stereo = np.stack([y[:48000], np.roll(y[:48000], 6)], axis=0)
+    enriched = compute_click_bearings_and_snapshots(stereo, sr, clicks["clicks"][:5], mic_spacing_m=0.5)
+    assert len(enriched) == 5
+    assert len(enriched[0]["waveform_snippet"]) > 0
+    assert enriched[0]["bearing_deg"] is not None
+
+    # 2. Triton Logger Remora
+    log_path = str(tmp_path / "triton_logger.json")
+    monkeypatch.setattr(ltsa_mod, "LOGGER_PATH", log_path)
+    monkeypatch.setattr(api_mod, "load_logger_events", lambda: ltsa_mod.load_logger_events(log_path))
+    monkeypatch.setattr(api_mod, "add_logger_event", lambda **kw: ltsa_mod.add_logger_event(**kw, log_path=log_path))
+    monkeypatch.setattr(api_mod, "delete_logger_event", lambda eid: ltsa_mod.delete_logger_event(eid, log_path=log_path))
+
+    ev = add_logger_event(0.5, 3.0, "Biological", "Tursiops", "Whistle+Buzz", log_path=log_path)
+    assert len(load_logger_events(log_path)) == 1
+    assert "Tursiops" in export_logger_csv(load_logger_events(log_path))
+    assert delete_logger_event(ev["id"], log_path=log_path) is True
+
+    # 3. API checks: /api/demo/wav, /api/ltsa/logger, /api/analyze/dolphin GPL + 1/3-octave, /ws/radar waterfall
+    client = TestClient(app)
+    d_wav = client.get("/api/demo/wav?preset=avian")
+    assert d_wav.status_code == 200 and len(d_wav.content) > 5000
+
+    log_post = client.post("/api/ltsa/logger", json={"start_sec": 1.0, "end_sec": 4.0, "species_or_source": "Orca"})
+    assert log_post.status_code == 200
+    assert "Orca" in client.get("/api/ltsa/logger/export").text
+
+    d_resp = client.post(
+        "/api/analyze/dolphin",
+        files={"file": ("demo.wav", demo_bytes, "audio/wav")},
+        data={"detect_gpl": "true", "detect_baleen": "true"},
+    )
+    assert d_resp.status_code == 200
+    dj = d_resp.json()
+    assert dj["gpl_analysis"] is not None
+    assert len(dj["third_octave_bands"]) >= 10
+    assert len(dj["clicks_analysis"]["clicks"][0]["spectrum_db"]) > 0
+
+    with client.websocket_connect("/ws/radar") as ws:
+        ws.send_json({"type": "config", "taxon_id": "avian", "sample_rate": 22050, "db_threshold": -80})
+        chunk = (0.4 * np.sin(2 * np.pi * 2200 * np.linspace(0, 0.3, int(22050 * 0.3)))).astype(np.float32)
+        ws.send_bytes(chunk.tobytes())
+        tel = ws.receive_json()
+        assert tel["type"] == "telemetry"
+        assert "spectrum_db" in tel and "tkeo_clicks" in tel
