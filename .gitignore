@@ -8,6 +8,13 @@ frontend/node_modules/
 # User-uploaded data, trained weights & temporary artifacts
 annotations/
 dataset/
+dataset_visual/
+raw_photos/*
+!raw_photos/.gitkeep
+tabular_data/
+build/
+dist/
+*.spec
 raw_images/*
 !raw_images/.gitkeep
 raw_audio/*

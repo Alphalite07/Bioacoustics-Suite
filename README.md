@@ -100,7 +100,11 @@ Lightweight Python implementation of **OSmOSE APLOSE** collaborative spectrogram
 - Outputs browser-playable annotated H.264 MP4 video, **2D spatial movement trajectories**, **locomotion velocity breakdowns**, and `.npy` coordinate matrices.
 
 ### 9. Models & Data (`LabTab`)
-- Zero pre-baked data: create your own classes (e.g., `clicks`, `whistles`, `burst_pulses`, `notes`, `songs`), upload `.wav`/`.mp3`/`.flac`/`.png`/`.jpg` samples, and train `models/bioacoustics_classifier.pth` or taxon-specific checkpoints (`models/acoustic_<taxon>.pth`) with live epoch loss/accuracy curves.
+- **Acoustic Signals (ResNet-18)**: Create custom classes, upload `.wav`/`.mp3`/`.flac`/`.png`, train taxon-specific classifiers, and inspect the validation **Confusion Matrix** + per-class Precision/Recall/F1.
+- **Dolphin & Wildlife Photos (Visual ID)**: Upload dolphin dorsal fin / species / behavior photos under `raw_photos/`, train `models/visual_classifier.pth`, and identify any photo with zero-shot or ResNet-18 similarity matching.
+- **HuggingFace & ZIP Bulk Importer**: Stream any HuggingFace dataset (`audio`, `image`, or `tabular`) or upload a labeled `.zip` archive directly from the web UI with optional 1-click auto-training.
+- **Tabular & Behavior ML (CSV)**: Feed any CSV (Praat features, sensor tags, behavioral observations), auto-encode features, train Random Forest / Gradient Boosting / Logistic classifiers, inspect feature importances, and predict on new CSVs.
+- **Behavior LSTM**: Train temporal skeletal behavior models on `behavior_data/*.npy`.
 
 ---
 
@@ -144,6 +148,11 @@ python server.py --open
 Or launch as a standalone desktop window:
 ```bash
 python launch_desktop.py
+```
+
+Or double-click `Run_Server.bat` / `Run_Desktop.bat` on Windows, or package standalone Windows `.exe` bundles with PyInstaller:
+```bash
+python build_exe.py --mode both
 ```
 
 ### 3. Typical Dolphin Research Workflow

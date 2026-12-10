@@ -32,7 +32,7 @@ from bioacoustics.audio import (
     compute_forensics,
     extract_vocalizations,
 )
-from bioacoustics.config import discover_vocal_classes
+from bioacoustics.config import discover_vocal_classes, get_resource_path
 from bioacoustics.dataset import compile_image_dataset, train_acoustic_model, train_behavior_model
 from bioacoustics.dolphin import (
     build_raven_selection_table,
@@ -796,3 +796,147 @@ def test_pam_suite_voice_report_textgrid_and_advanced_api(tmp_path, monkeypatch)
     assert client.post("/api/pam/actogram", json={"records": [{"filename": "SM4_20260512_030000.wav", "value": 2}]}).status_code == 200
     hist = client.get("/api/history")
     assert hist.status_code == 200 and len(hist.json()["history"]) >= 1
+
+
+def test_universal_ml_photos_zip_hf_and_tabular(tmp_path, monkeypatch):
+    import io
+    import zipfile
+    import pandas as pd
+    import bioacoustics.universal_ml as uml
+    import bioacoustics.api as api_mod
+
+    photos_dir = str(tmp_path / "raw_photos")
+    vis_ds_dir = str(tmp_path / "dataset_visual")
+    vis_model_path = str(tmp_path / "visual_classifier.pth")
+    tab_dir = str(tmp_path / "tabular_data")
+    tab_model_path = str(tmp_path / "tabular_classifier.joblib")
+    raw_img_dir = str(tmp_path / "raw_images")
+    raw_aud_dir = str(tmp_path / "raw_audio")
+
+    # 1. Visual Photo Classifier (dolphin ID / wildlife pics)
+    for idx, cls_name in enumerate(["fin_alpha", "fin_beta"]):
+        cdir = tmp_path / "raw_photos" / cls_name
+        cdir.mkdir(parents=True)
+        for j in range(4):
+            arr = np.full((64, 64, 3), fill_value=60 * (idx + 1) + j * 3, dtype=np.uint8)
+            Image.fromarray(arr).save(cdir / f"pic_{j}.png")
+
+    vp_zero = uml.VisualPredictor(model_path=vis_model_path, raw_photos_dir=photos_dir)
+    q_img = Image.open(tmp_path / "raw_photos" / "fin_alpha" / "pic_0.png")
+    zs = vp_zero.predict_pil(q_img)
+    assert zs["inference_mode"] == "zero_shot_visual"
+    assert zs["pred_label"] == "fin_alpha"
+
+    v_res = uml.train_visual_model(
+        raw_photos_dir=photos_dir,
+        data_dir=vis_ds_dir,
+        model_path=vis_model_path,
+        epochs=1,
+        batch_size=4,
+    )
+    assert os.path.exists(vis_model_path)
+    assert v_res["evaluation"]["macro_f1"] >= 0.0
+
+    vp_trained = uml.VisualPredictor(model_path=vis_model_path, raw_photos_dir=photos_dir)
+    assert vp_trained.is_trained is True
+    assert vp_trained.predict_pil(q_img)["inference_mode"] == "resnet18_visual"
+
+    # 2. ZIP dataset ingestion (photos + audio)
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        img_buf = io.BytesIO()
+        Image.new("RGB", (48, 48), color=(90, 120, 150)).save(img_buf, format="PNG")
+        zf.writestr("spinner_dolphin/s1.png", img_buf.getvalue())
+        zf.writestr("whistles/w1.wav", _make_wav_bytes(freq=6500.0, duration=0.4, sr=24000))
+
+    zip_res = uml.ingest_zip_dataset(
+        zbuf.getvalue(),
+        target_modality="auto",
+        taxon_id="marine_cetacean",
+        raw_images_dir=raw_img_dir,
+        raw_audio_dir=raw_aud_dir,
+        raw_photos_dir=photos_dir,
+        tabular_dir=tab_dir,
+    )
+    assert zip_res["ingested_count"] == 2
+    assert os.path.exists(os.path.join(photos_dir, "spinner_dolphin", "s1.png"))
+    assert os.path.exists(os.path.join(raw_aud_dir, "marine_cetacean", "whistles", "w1.wav"))
+
+    # 3. HuggingFace ingestion (mocked offline stream for audio & image)
+    import datasets as hf_datasets
+
+    def _fake_load_dataset(ds_id, streaming=True, **kwargs):
+        if "img" in ds_id:
+            return [
+                {"image": Image.new("RGB", (32, 32), color=(10, 20, 30)), "label": "orca"},
+                {"image": Image.new("RGB", (32, 32), color=(40, 50, 60)), "label": "beluga"},
+            ]
+        return [
+            {"audio": {"array": np.sin(2 * np.pi * 3000 * np.linspace(0, 0.2, 4800)), "sampling_rate": 24000}, "label": "chirp"},
+        ]
+
+    monkeypatch.setattr(hf_datasets, "load_dataset", _fake_load_dataset)
+    hf_img_res = uml.ingest_huggingface_dataset(
+        "demo/dolphin_img", max_samples=5, raw_photos_dir=photos_dir
+    )
+    assert hf_img_res["modality"] == "image" and hf_img_res["ingested_count"] == 2
+
+    hf_aud_res = uml.ingest_huggingface_dataset(
+        "demo/bird_aud", max_samples=5, taxon_id="avian", raw_images_dir=raw_img_dir, raw_audio_dir=raw_aud_dir
+    )
+    assert hf_aud_res["modality"] == "audio" and hf_aud_res["ingested_count"] == 1
+
+    # 4. Tabular / Behavior ML
+    df = pd.DataFrame({
+        "mean_freq_hz": [9000, 9200, 8800, 9100, 8950, 9300, 120, 140, 110, 130, 150, 125],
+        "ici_ms": [8.0, 9.5, 7.5, 10.0, 8.2, 9.0, 400.0, 420.0, 390.0, 410.0, 430.0, 405.0],
+        "behavior": ["foraging"] * 6 + ["traveling"] * 6,
+    })
+    tab_res = uml.train_tabular_model(df, target_col="behavior", model_path=tab_model_path)
+    assert tab_res["val_acc"] >= 0.8
+    assert tab_res["evaluation"]["macro_f1"] >= 0.8
+
+    pred_tab = uml.predict_tabular_df(df[["mean_freq_hz", "ici_ms"]].head(3), model_path=tab_model_path)
+    assert pred_tab["count"] == 3
+    assert pred_tab["predictions"][0]["predicted"] == "foraging"
+
+    # 5. FastAPI /api/ml/* + resource path
+    assert os.path.isdir(get_resource_path(os.path.join("frontend", "dist")))
+
+    monkeypatch.setattr(uml, "RAW_PHOTOS_DIR", photos_dir)
+    monkeypatch.setattr(uml, "TABULAR_DATA_DIR", tab_dir)
+    monkeypatch.setattr(uml, "TABULAR_MODEL_PATH", tab_model_path)
+    monkeypatch.setattr(uml, "VISUAL_MODEL_PATH", vis_model_path)
+    monkeypatch.setattr(api_mod, "RAW_PHOTOS_DIR", photos_dir)
+    monkeypatch.setattr(api_mod, "TABULAR_DATA_DIR", tab_dir)
+    monkeypatch.setattr(api_mod, "TABULAR_MODEL_PATH", tab_model_path)
+    monkeypatch.setattr(api_mod, "VISUAL_MODEL_PATH", vis_model_path)
+    monkeypatch.setattr(api_mod, "VisualPredictor", lambda: uml.VisualPredictor(model_path=vis_model_path, raw_photos_dir=photos_dir))
+    monkeypatch.setattr(api_mod, "discover_visual_classes", lambda: uml.discover_visual_classes(photos_dir))
+    monkeypatch.setattr(api_mod, "train_tabular_model", lambda d, target_col=None, algorithm="random_forest": uml.train_tabular_model(d, target_col=target_col, algorithm=algorithm, model_path=tab_model_path))
+    monkeypatch.setattr(api_mod, "predict_tabular_df", lambda d: uml.predict_tabular_df(d, model_path=tab_model_path))
+    api_mod.state.visual_predictor = None
+
+    client = TestClient(app)
+    assert client.get("/api/ml/status").status_code == 200
+
+    png_buf = io.BytesIO()
+    q_img.save(png_buf, format="PNG")
+    vis_pred = client.post(
+        "/api/ml/visual/predict",
+        files={"file": ("dolphin_test.png", png_buf.getvalue(), "image/png")},
+    )
+    assert vis_pred.status_code == 200
+    assert vis_pred.json()["analysis"]["inference_mode"] == "resnet18_visual"
+
+    csv_bytes = df.to_csv(index=False).encode("utf-8")
+    insp = client.post("/api/ml/tabular/inspect", files={"file": ("beh.csv", csv_bytes, "text/csv")})
+    assert insp.status_code == 200 and insp.json()["rows"] == 12
+    tr_tab = client.post(
+        "/api/ml/tabular/train",
+        files={"file": ("beh.csv", csv_bytes, "text/csv")},
+        data={"target_col": "behavior", "algorithm": "random_forest"},
+    )
+    assert tr_tab.status_code == 200 and tr_tab.json()["val_acc"] >= 0.8
+    pr_tab = client.post("/api/ml/tabular/predict", files={"file": ("beh.csv", csv_bytes, "text/csv")})
+    assert pr_tab.status_code == 200 and pr_tab.json()["count"] == 12
