@@ -25,9 +25,9 @@ def _tkeo(x: np.ndarray) -> np.ndarray:
     """Compute Teager-Kaiser Energy Operator: psi[n] = x[n]^2 - x[n-1]*x[n+1]."""
     if len(x) < 3:
         return np.abs(x)
-    psi = np.zeros_like(x, dtype=np.float64)
-    x64 = x.astype(np.float64)
-    psi[1:-1] = (x64[1:-1] ** 2) - (x64[:-2] * x64[2:])
+    x32 = np.asarray(x, dtype=np.float32)
+    psi = np.zeros_like(x32, dtype=np.float32)
+    psi[1:-1] = (x32[1:-1] ** 2) - (x32[:-2] * x32[2:])
     return np.abs(psi)
 
 
@@ -65,12 +65,14 @@ def detect_dolphin_clicks(
 
     energy = _tkeo(y_hp)
     win = max(3, int(sr * 0.0004))
-    kernel = np.ones(win, dtype=np.float64) / win
+    kernel = np.ones(win, dtype=np.float32) / win
     env = np.convolve(energy, kernel, mode="same")
 
-    # Robust noise floor via Median Absolute Deviation (MAD)
-    med = float(np.median(env))
-    mad = float(np.median(np.abs(env - med))) + 1e-12
+    # Fast strided robust noise floor via MAD (avoids sorting 100M+ elements on huge files)
+    mad_stride = max(1, len(env) // 200000)
+    env_sub = env[::mad_stride]
+    med = float(np.median(env_sub))
+    mad = float(np.median(np.abs(env_sub - med))) + 1e-12
     robust_std = 1.4826 * mad
     height_thresh = max(med + threshold_sigma * robust_std, float(np.max(env)) * 0.08)
 
@@ -184,7 +186,9 @@ def extract_whistle_contours(
     eff_fmin = min(fmin_hz, eff_fmax * 0.4)
 
     n_fft = 2048 if sr >= 32000 else 1024
-    hop = max(64, int(sr * 0.005))
+    # Adapt hop length cleanly on multi-minute files so STFT stays responsive
+    base_hop = max(64, int(sr * 0.005))
+    hop = max(base_hop, len(y_arr) // 16000)
     D = np.abs(librosa.stft(y_arr, n_fft=n_fft, hop_length=hop, window="hann"))
     freqs = librosa.fft_frequencies(sr=sr, n_fft=n_fft)
     times = librosa.frames_to_time(np.arange(D.shape[1]), sr=sr, hop_length=hop)

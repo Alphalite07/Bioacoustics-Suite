@@ -1090,3 +1090,49 @@ def test_unified_pipeline_and_modern_backbones(tmp_path, monkeypatch):
     assert client.get(f"/api/dolphin/jobs/{d_id}/raven").status_code == 200
     f_id = body["forensics"]["job_id"]
     assert client.get(f"/api/forensics/jobs/{f_id}/textgrid").status_code == 200
+
+
+def test_large_audio_streaming_and_peak_window(tmp_path, monkeypatch):
+    import json
+    import time
+    import soundfile as sf
+    import bioacoustics.aplose as apl_mod
+    import bioacoustics.api as api_mod
+
+    monkeypatch.setattr(apl_mod, "ANNOTATIONS_DIR", str(tmp_path / "annotations"))
+    monkeypatch.setattr(api_mod, "JOBS_ROOT", str(tmp_path / "jobs"))
+    monkeypatch.setattr(api_mod, "record_job_history", lambda *a, **kw: None)
+
+    # Create a 90s recording (well over 60s threshold) with an active signal burst at t=50..60s
+    sr = 48000
+    dur = 90.0
+    rng = np.random.default_rng(11)
+    y = rng.normal(0, 0.002, int(sr * dur)).astype(np.float32)
+    s0, s1 = int(50 * sr), int(60 * sr)
+    t_seg = np.linspace(0, 10.0, s1 - s0, endpoint=False)
+    y[s0:s1] += 0.4 * np.sin(2 * np.pi * 6000.0 * t_seg).astype(np.float32)
+    wav_path = tmp_path / "long_recording.wav"
+    sf.write(str(wav_path), y, sr)
+
+    client = TestClient(app)
+    t_start = time.perf_counter()
+    with open(wav_path, "rb") as f:
+        resp = client.post(
+            "/api/pipeline/run",
+            files={"file": ("long_recording.wav", f, "audio/wav")},
+            data={"pipeline_config": json.dumps({"taxon_id": "marine_cetacean"})},
+        )
+    elapsed = time.perf_counter() - t_start
+    assert resp.status_code == 200
+    assert elapsed < 30.0
+    body = resp.json()
+    assert body["analysis_scope"]["mode"] == "peak_window"
+    assert body["analysis_scope"]["full_duration_sec"] == pytest.approx(90.0, abs=0.5)
+    assert body["ltsa"]["total_duration_sec"] == pytest.approx(90.0, abs=0.5)
+    # Audio fields must be lightweight HTTP streaming URLs (not giant base64 blobs)
+    assert body["dolphin"]["native_audio_b64"].startswith("/api/dolphin/jobs/")
+    assert body["aplose"]["audio_b64"].startswith("/api/aplose/sessions/")
+    assert body["media"]["clean_audio_b64"].startswith("/api/media/jobs/")
+    assert client.get(body["dolphin"]["native_audio_b64"]).status_code == 200
+    assert client.get(body["aplose"]["audio_b64"]).status_code == 200
+    assert client.get(body["media"]["clean_audio_b64"]).status_code == 200

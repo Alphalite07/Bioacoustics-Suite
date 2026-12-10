@@ -34,6 +34,7 @@ def compute_aplose_spectrogram(
     overlap: float = 0.75,
     fmin_hz: float = 0.0,
     fmax_hz: Optional[float] = None,
+    include_audio_b64: bool = True,
 ) -> dict[str, Any]:
     """Compute configurable high-res STFT spectrogram matrix and audio URL for APLOSE-style box annotation."""
     y_arr = np.asarray(y, dtype=np.float32)
@@ -42,7 +43,8 @@ def compute_aplose_spectrogram(
 
     duration = len(y_arr) / float(max(1, sr))
     eff_nfft = min(max(256, int(n_fft)), max(256, len(y_arr)))
-    hop = max(32, int(round(eff_nfft * (1.0 - min(0.95, max(0.1, float(overlap)))))))
+    base_hop = max(32, int(round(eff_nfft * (1.0 - min(0.95, max(0.1, float(overlap)))))))
+    hop = max(base_hop, len(y_arr) // 16000)
 
     D = np.abs(librosa.stft(y_arr, n_fft=eff_nfft, hop_length=hop, window="hann"))
     D_db = librosa.amplitude_to_db(D, ref=np.max)
@@ -61,14 +63,18 @@ def compute_aplose_spectrogram(
     t_step = max(1, D_db.shape[1] // 320)
     f_step = max(1, D_db.shape[0] // 180)
 
-    wav_buf = io.BytesIO()
-    sf.write(wav_buf, y_arr, sr, format="WAV")
-    wav_b64 = "data:audio/wav;base64," + base64.b64encode(wav_buf.getvalue()).decode("ascii")
+    if include_audio_b64 and len(y_arr) <= int(sr * 25):
+        wav_buf = io.BytesIO()
+        sf.write(wav_buf, y_arr, sr, format="WAV")
+        wav_b64 = "data:audio/wav;base64," + base64.b64encode(wav_buf.getvalue()).decode("ascii")
 
-    exp_sr = max(8000, min(48000, int(round(sr * 0.2))))
-    exp_buf = io.BytesIO()
-    sf.write(exp_buf, y_arr, exp_sr, format="WAV")
-    exp_b64 = "data:audio/wav;base64," + base64.b64encode(exp_buf.getvalue()).decode("ascii")
+        exp_sr = max(8000, min(48000, int(round(sr * 0.2))))
+        exp_buf = io.BytesIO()
+        sf.write(exp_buf, y_arr, exp_sr, format="WAV")
+        exp_b64 = "data:audio/wav;base64," + base64.b64encode(exp_buf.getvalue()).decode("ascii")
+    else:
+        wav_b64 = ""
+        exp_b64 = ""
 
     return {
         "duration_sec": round(duration, 3),

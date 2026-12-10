@@ -222,22 +222,51 @@ def _summarize_arrays(
     }
 
 
+def _select_peak_window(y: np.ndarray, sr: int, max_sec: float = 45.0) -> tuple[np.ndarray, float]:
+    """Return a contiguous `max_sec` window centered on highest acoustic RMS energy for long files."""
+    total_dur = len(y) / float(max(1, sr))
+    if total_dur <= max_sec:
+        return y, total_dur
+    win_len = int(sr * max_sec)
+    hop = max(1, int(sr * 1.0))
+    # Coarse 1-second RMS scan to find active signal rather than leading silence
+    energies = [float(np.mean(y[i : i + hop] ** 2)) for i in range(0, len(y) - hop + 1, hop)]
+    best_idx = int(np.argmax(energies)) * hop if energies else 0
+    start = max(0, min(len(y) - win_len, best_idx - win_len // 4))
+    return y[start : start + win_len], total_dur
+
+
 def extract_praat_features(
     audio_path: Optional[str] = None,
     y: Optional[np.ndarray] = None,
     sr: Optional[int] = None,
     taxon_id: str = "universal",
+    max_window_sec: float = 45.0,
 ) -> dict[str, Any]:
     """Extract taxon-calibrated Praat Spectrogram, Pitch (F0), Intensity, HNR, and Formants."""
     profile = get_taxon_profile(taxon_id)
     tmp_path: Optional[str] = None
+    full_duration: Optional[float] = None
     try:
         if audio_path is not None:
-            sound = parselmouth.Sound(audio_path)
+            info = sf.info(audio_path)
+            if info.duration > max_window_sec:
+                raw_y, raw_sr = sf.read(audio_path, dtype="float32", always_2d=False)
+                if raw_y.ndim > 1:
+                    raw_y = np.mean(raw_y, axis=1)
+                win_y, full_duration = _select_peak_window(raw_y, int(raw_sr), max_sec=max_window_sec)
+                tf = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")
+                tmp_path = tf.name
+                tf.close()
+                sf.write(tmp_path, win_y, int(raw_sr))
+                sound = parselmouth.Sound(tmp_path)
+            else:
+                sound = parselmouth.Sound(audio_path)
         elif y is not None and sr is not None:
             y_arr = np.asarray(y, dtype=np.float32)
             if y_arr.ndim > 1:
                 y_arr = np.mean(y_arr, axis=0)
+            y_arr, full_duration = _select_peak_window(y_arr, int(sr), max_sec=max_window_sec)
             min_samples = int(sr * max(0.08, 3.2 / profile.praat_pitch_floor))
             if len(y_arr) < min_samples:
                 y_arr = np.pad(y_arr, (0, min_samples - len(y_arr)))
@@ -249,7 +278,7 @@ def extract_praat_features(
         else:
             raise ValueError("Provide either audio_path or (y, sr).")
 
-        duration = float(sound.duration)
+        duration = float(full_duration) if full_duration is not None else float(sound.duration)
         nyquist = float(sound.sampling_frequency) / 2.0
         spec_max_freq = min(float(profile.fmax), nyquist)
         pitch_ceiling = min(float(profile.praat_pitch_ceiling), nyquist * 0.95)

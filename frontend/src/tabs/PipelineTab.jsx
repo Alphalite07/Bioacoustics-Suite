@@ -402,6 +402,19 @@ export default function PipelineTab({
           )}
         </div>
 
+        {sessionCache?.pipelineSummary?.analysis_scope?.mode === 'peak_window' && (
+          <div className="rounded-md border border-zinc-300 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-700">
+            <strong>Large-File Fast Mode:</strong> Triton LTSA streamed across the full{' '}
+            <span className="font-mono">{sessionCache.pipelineSummary.analysis_scope.full_duration_sec}s</span>{' '}
+            recording. Dolphin, Praat, Slicer &amp; APLOSE focused on peak-activity window{' '}
+            <span className="font-mono">
+              [{sessionCache.pipelineSummary.analysis_scope.window_start_sec}s –{' '}
+              {sessionCache.pipelineSummary.analysis_scope.window_end_sec}s]
+            </span>{' '}
+            (use <strong>Triton LTSA → Zoom-to-Raw</strong> to inspect any other timestamp).
+          </div>
+        )}
+
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {[
             {

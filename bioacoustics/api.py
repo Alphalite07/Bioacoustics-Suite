@@ -119,6 +119,155 @@ from .vision import (
 
 FRONTEND_DIST = get_resource_path(os.path.join("frontend", "dist"))
 JOBS_ROOT = os.path.join("runs", "api_jobs")
+LARGE_FILE_WINDOW_SEC = 45.0
+INLINE_AUDIO_B64_MAX_SEC = 20.0
+
+
+async def _save_upload_to_path(uf: UploadFile, dest_path: str) -> str:
+    """Stream uploaded file to disk in 2 MB chunks without copying 300+ MB into RAM."""
+    os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+    with open(dest_path, "wb") as out:
+        while True:
+            chunk = await uf.read(2 * 1024 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+    return dest_path
+
+
+def _find_peak_window_from_soundfile(disk_path: str, sr: int, total_frames: int, window_sec: float) -> float:
+    """Scan coarse 2-second RMS energy blocks in constant memory to locate peak acoustic activity."""
+    block_frames = max(256, sr * 2)
+    best_score = -1.0
+    best_frame = 0
+    with sf.SoundFile(disk_path) as f:
+        pos = 0
+        while pos < total_frames:
+            blk = f.read(block_frames, dtype="float32", always_2d=True)
+            if len(blk) == 0:
+                break
+            score = float(np.mean(blk**2))
+            if score > best_score:
+                best_score = score
+                best_frame = pos
+            pos += len(blk)
+    full_dur = total_frames / float(max(1, sr))
+    peak_t = best_frame / float(max(1, sr))
+    return max(0.0, min(max(0.0, full_dur - window_sec), peak_t - window_sec * 0.25))
+
+
+def _load_audio_from_path(
+    disk_path: str,
+    filename: str,
+    mono: bool = True,
+    max_window_sec: Optional[float] = LARGE_FILE_WINDOW_SEC,
+    start_sec_hint: Optional[float] = None,
+) -> tuple[np.ndarray, int, float, dict[str, Any]]:
+    """
+    Fast audio decoder using native libsndfile (5-10x faster than librosa) with automatic
+    peak-window seeking for multi-minute / 300+ MB files so pipelines never hang.
+    """
+    ext = os.path.splitext(filename)[1].lower()
+    work_path = disk_path
+    tmp_vid_wav: Optional[str] = None
+    try:
+        if ext in (".mp4", ".mov", ".avi", ".mkv", ".webm"):
+            with open(disk_path, "rb") as vf:
+                wav_bytes = extract_audio_from_video_bytes(vf.read(), suffix=ext)
+            os.makedirs(JOBS_ROOT, exist_ok=True)
+            tmp_vid_wav = os.path.join(JOBS_ROOT, f"vid_{uuid.uuid4().hex}.wav")
+            with open(tmp_vid_wav, "wb") as wf:
+                wf.write(wav_bytes)
+            work_path = tmp_vid_wav
+
+        try:
+            info = sf.info(work_path)
+            sr = int(info.samplerate)
+            total_frames = int(info.frames)
+            full_dur = round(total_frames / float(max(1, sr)), 3)
+
+            if max_window_sec and full_dur > max_window_sec * 1.35:
+                w_start = (
+                    max(0.0, min(max(0.0, full_dur - max_window_sec), float(start_sec_hint)))
+                    if start_sec_hint is not None
+                    else _find_peak_window_from_soundfile(work_path, sr, total_frames, max_window_sec)
+                )
+                start_frame = int(round(w_start * sr))
+                read_frames = int(round(max_window_sec * sr))
+                with sf.SoundFile(work_path) as f:
+                    f.seek(start_frame)
+                    arr = f.read(read_frames, dtype="float32", always_2d=True)
+                scope = {
+                    "mode": "peak_window",
+                    "full_duration_sec": full_dur,
+                    "window_start_sec": round(w_start, 2),
+                    "window_end_sec": round(min(full_dur, w_start + len(arr) / float(sr)), 2),
+                }
+            else:
+                arr, sr = sf.read(work_path, dtype="float32", always_2d=True)
+                sr = int(sr)
+                scope = {
+                    "mode": "full",
+                    "full_duration_sec": full_dur,
+                    "window_start_sec": 0.0,
+                    "window_end_sec": full_dur,
+                }
+
+            y_out = np.mean(arr, axis=1).astype(np.float32) if mono else arr.T.astype(np.float32)
+            if not mono and y_out.shape[0] == 1:
+                y_out = y_out[0]
+            return y_out, sr, full_dur, scope
+        except Exception:
+            y_lib, sr_lib = librosa.load(work_path, sr=None, mono=mono)
+            y_arr = np.asarray(y_lib, dtype=np.float32)
+            sr_int = int(sr_lib)
+            n_samples = y_arr.shape[-1] if y_arr.ndim > 1 else len(y_arr)
+            full_dur = round(n_samples / float(max(1, sr_int)), 3)
+            if max_window_sec and full_dur > max_window_sec * 1.35:
+                win_len = int(max_window_sec * sr_int)
+                y_sliced = y_arr[..., :win_len]
+                scope = {
+                    "mode": "peak_window",
+                    "full_duration_sec": full_dur,
+                    "window_start_sec": 0.0,
+                    "window_end_sec": round(win_len / float(sr_int), 2),
+                }
+                return y_sliced, sr_int, full_dur, scope
+            return (
+                y_arr,
+                sr_int,
+                full_dur,
+                {"mode": "full", "full_duration_sec": full_dur, "window_start_sec": 0.0, "window_end_sec": full_dur},
+            )
+    finally:
+        if tmp_vid_wav and os.path.exists(tmp_vid_wav):
+            try:
+                os.remove(tmp_vid_wav)
+            except OSError:
+                pass
+
+
+def _wav_bytes_from_array(y: np.ndarray, sr: int, slowdown_factor: float = 1.0) -> bytes:
+    y_arr = np.asarray(y, dtype=np.float32)
+    if y_arr.ndim > 1:
+        y_arr = np.mean(y_arr, axis=0)
+    factor = max(0.05, min(1.0, float(slowdown_factor)))
+    playback_sr = max(8000, min(48000, int(round(sr * factor)))) if slowdown_factor < 0.999 else int(sr)
+    buf = io.BytesIO()
+    sf.write(buf, y_arr, playback_sr, format="WAV")
+    return buf.getvalue()
+
+
+def _audio_src_or_url(
+    y: np.ndarray,
+    sr: int,
+    stream_url: str,
+    slowdown_factor: float = 1.0,
+) -> str:
+    """Inline WAV base64 only for short clips (<=20 s); stream via HTTP URL for larger files."""
+    if len(y) <= int(sr * INLINE_AUDIO_B64_MAX_SEC):
+        return time_expand_audio_b64(y, sr, slowdown_factor=slowdown_factor)
+    return stream_url
 
 
 def _safe_slug(value: str) -> str:
@@ -335,9 +484,8 @@ async def analyze_media(
     pred = state.get_predictor(taxon_id)
     filename = file.filename or "upload"
     ext = os.path.splitext(filename)[1].lower()
-    raw_bytes = await file.read()
-
     if ext in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
+        raw_bytes = await file.read()
         try:
             img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
         except Exception as exc:
@@ -368,29 +516,20 @@ async def analyze_media(
             "pca": pca,
         }
 
-    wav_bytes = raw_bytes
-    source_kind = "audio"
-    if ext in (".mp4", ".mov", ".avi", ".mkv", ".webm"):
-        source_kind = "video"
-        try:
-            wav_bytes = extract_audio_from_video_bytes(raw_bytes, suffix=ext)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Video audio extraction failed: {exc}")
-
+    source_kind = "video" if ext in (".mp4", ".mov", ".avi", ".mkv", ".webm") else "audio"
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    tmp_up = os.path.join(JOBS_ROOT, f"media_up_{uuid.uuid4().hex}{ext or '.wav'}")
     try:
-        y, sr = librosa.load(io.BytesIO(wav_bytes), sr=None)
-    except Exception:
-        os.makedirs(JOBS_ROOT, exist_ok=True)
-        tmp_path = os.path.join(JOBS_ROOT, f"tmp_{uuid.uuid4().hex}{ext or '.wav'}")
-        try:
-            with open(tmp_path, "wb") as f:
-                f.write(wav_bytes)
-            y, sr = librosa.load(tmp_path, sr=None)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Could not decode audio: {exc}")
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
+        await _save_upload_to_path(file, tmp_up)
+        y, sr, _, scope = _load_audio_from_path(tmp_up, filename, mono=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not decode audio: {exc}")
+    finally:
+        if os.path.exists(tmp_up):
+            try:
+                os.remove(tmp_up)
+            except OSError:
+                pass
 
     payload = analyze_audio_segments(
         y=y,
@@ -413,7 +552,11 @@ async def analyze_media(
         "filename": filename,
         "taxon": pred.taxon_id,
         "segments": payload["segments"],
+        "y": y,
+        "sr": int(sr),
     }
+    if not payload.get("clean_audio_b64"):
+        payload["clean_audio_b64"] = f"/api/media/jobs/{job_id}/audio"
 
     first_feats = payload["segments"][0]["features"] if payload["segments"] else None
     pca = pred.compute_pca_galaxy(target_features=first_feats, label="SEGMENT 001")
@@ -422,9 +565,21 @@ async def analyze_media(
         "kind": source_kind,
         "job_id": job_id,
         "filename": filename,
+        "analysis_scope": scope,
         "pca": pca,
         **payload,
     }
+
+
+@app.get("/api/media/jobs/{job_id}/audio")
+def stream_media_audio(job_id: str) -> Response:
+    job = state.media_jobs.get(job_id)
+    if not job or "y" not in job:
+        raise HTTPException(status_code=404, detail="Audio stream not found.")
+    return Response(
+        content=_wav_bytes_from_array(job["y"], int(job["sr"])),
+        media_type="audio/wav",
+    )
 
 
 @app.get("/api/media/jobs/{job_id}/csv")
@@ -534,13 +689,13 @@ async def analyze_forensics(
     profile = get_taxon_profile(taxon_id)
     filename = file.filename or "audio.wav"
     ext = os.path.splitext(filename)[1].lower()
-    raw_bytes = await file.read()
     job_id = uuid.uuid4().hex[:12]
 
     if len(state.forensics_jobs) > 20:
         state.forensics_jobs.pop(next(iter(state.forensics_jobs)), None)
 
     if ext == ".npz":
+        raw_bytes = await file.read()
         try:
             npz_res = analyze_omni_npz_bytes(raw_bytes, filename=filename, taxon_id=profile.id)
         except Exception as exc:
@@ -553,23 +708,19 @@ async def analyze_forensics(
         }
         return {"kind": "npz", "job_id": job_id, **npz_res}
 
-    if ext in (".mp4", ".mov", ".avi", ".mkv", ".webm"):
-        raw_bytes = extract_audio_from_video_bytes(raw_bytes, suffix=ext)
-
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    tmp_up = os.path.join(JOBS_ROOT, f"forensics_{uuid.uuid4().hex}{ext or '.wav'}")
     try:
-        y, sr = librosa.load(io.BytesIO(raw_bytes), sr=None)
-    except Exception:
-        os.makedirs(JOBS_ROOT, exist_ok=True)
-        tmp_path = os.path.join(JOBS_ROOT, f"forensics_{uuid.uuid4().hex}{ext or '.wav'}")
-        try:
-            with open(tmp_path, "wb") as f:
-                f.write(raw_bytes)
-            y, sr = librosa.load(tmp_path, sr=None)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Failed to decode audio: {exc}")
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
+        await _save_upload_to_path(file, tmp_up)
+        y, sr, _, scope = _load_audio_from_path(tmp_up, filename, mono=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to decode audio: {exc}")
+    finally:
+        if os.path.exists(tmp_up):
+            try:
+                os.remove(tmp_up)
+            except OSError:
+                pass
 
     result = compute_forensics(y, int(sr), cmap=cmap, taxon_id=profile.id, fmax=fmax)
     praat_res = extract_praat_features(y=y, sr=int(sr), taxon_id=profile.id)
@@ -605,6 +756,7 @@ async def analyze_forensics(
         "taxon": profile.id,
         "job_id": job_id,
         "filename": filename,
+        "analysis_scope": scope,
         "calibrated_spl": cal_spl,
         "praat": {
             "spectrogram_shape": praat_res["spectrogram_shape"],
@@ -862,29 +1014,22 @@ async def analyze_dolphin_audio(
     mic_spacing_m: float = Form(0.5),
 ) -> dict[str, Any]:
     """Run specialized cetacean DSP: TKEO click/ICI detector, whistle contour tracker, DTW clusters, TDOA, baleen moans, soundscape indices & exports."""
-    filename = file.filename or "hydrophone.wav"
+    filename = os.path.basename(file.filename or "hydrophone.wav")
     ext = os.path.splitext(filename)[1].lower()
-    raw_bytes = await file.read()
-
-    if ext in (".mp4", ".mov", ".avi", ".mkv", ".webm"):
-        raw_bytes = extract_audio_from_video_bytes(raw_bytes, suffix=ext)
-
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    tmp_up = os.path.join(JOBS_ROOT, f"dolphin_{uuid.uuid4().hex}{ext or '.wav'}")
     try:
-        y_raw, sr = librosa.load(io.BytesIO(raw_bytes), sr=None, mono=False)
-    except Exception:
-        os.makedirs(JOBS_ROOT, exist_ok=True)
-        tmp_path = os.path.join(JOBS_ROOT, f"dolphin_{uuid.uuid4().hex}{ext or '.wav'}")
-        try:
-            with open(tmp_path, "wb") as f:
-                f.write(raw_bytes)
-            y_raw, sr = librosa.load(tmp_path, sr=None, mono=False)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Failed to decode hydrophone audio: {exc}")
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
+        await _save_upload_to_path(file, tmp_up)
+        y_raw, sr_int, full_dur, scope = _load_audio_from_path(tmp_up, filename, mono=False)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to decode hydrophone audio: {exc}")
+    finally:
+        if os.path.exists(tmp_up):
+            try:
+                os.remove(tmp_up)
+            except OSError:
+                pass
 
-    sr_int = int(sr)
     y_arr = np.asarray(y_raw, dtype=np.float32)
     y = np.mean(y_arr, axis=0) if y_arr.ndim > 1 else y_arr
 
@@ -940,10 +1085,7 @@ async def analyze_dolphin_audio(
         click_low_hz=click_highpass_hz,
         sr=sr_int,
     )
-    audible_b64 = time_expand_audio_b64(y, sr_int, slowdown_factor=time_expansion)
-    native_b64 = time_expand_audio_b64(y, sr_int, slowdown_factor=1.0)
     dur_sec = round(float(len(y) / max(1, sr_int)), 3)
-
     job_id = uuid.uuid4().hex[:12]
     if len(state.dolphin_jobs) > 15:
         state.dolphin_jobs.pop(next(iter(state.dolphin_jobs)), None)
@@ -957,9 +1099,12 @@ async def analyze_dolphin_audio(
         "click_highpass_hz": click_highpass_hz,
         "nyquist_hz": sr_int // 2,
         "duration_sec": dur_sec,
+        "time_expansion": time_expansion,
         "y": y,
         "sr": sr_int,
     }
+    native_src = _audio_src_or_url(y, sr_int, f"/api/dolphin/jobs/{job_id}/audio?mode=native", slowdown_factor=1.0)
+    expanded_src = _audio_src_or_url(y, sr_int, f"/api/dolphin/jobs/{job_id}/audio?mode=expanded", slowdown_factor=time_expansion)
     record_job_history(
         job_id,
         "dolphin",
@@ -975,6 +1120,7 @@ async def analyze_dolphin_audio(
         "job_id": job_id,
         "filename": filename,
         "duration_sec": dur_sec,
+        "analysis_scope": scope,
         "sample_rate": sr_int,
         "nyquist_hz": sr_int // 2,
         "clicks_analysis": clicks_res,
@@ -985,10 +1131,22 @@ async def analyze_dolphin_audio(
         "calibrated_spl": cal_spl,
         "tdoa": tdoa_res,
         "soundscape": soundscape,
-        "native_audio_b64": native_b64,
-        "expanded_audio_b64": audible_b64,
+        "native_audio_b64": native_src,
+        "expanded_audio_b64": expanded_src,
         "time_expansion_factor": time_expansion,
     }
+
+
+@app.get("/api/dolphin/jobs/{job_id}/audio")
+def stream_dolphin_audio(job_id: str, mode: str = Query("native")) -> Response:
+    job = state.dolphin_jobs.get(job_id)
+    if not job or "y" not in job:
+        raise HTTPException(status_code=404, detail="Dolphin audio not found.")
+    factor = float(job.get("time_expansion", 0.2)) if mode == "expanded" else 1.0
+    return Response(
+        content=_wav_bytes_from_array(job["y"], int(job["sr"]), slowdown_factor=factor),
+        media_type="audio/wav",
+    )
 
 
 @app.get("/api/dolphin/jobs/{job_id}/raven")
@@ -1203,18 +1361,87 @@ async def run_unified_pipeline(
 
     filename = os.path.basename(file.filename or "recording.wav")
     base_name = os.path.splitext(filename)[0]
-    raw_bytes = await file.read()
-    y_raw, sr_int = _decode_audio_upload(raw_bytes, filename, prefix="pipeline", mono=False)
+    ext = os.path.splitext(filename)[1].lower()
+    cal_offset = -(sensitivity_dbv + preamp_gain_db) if calibrate_spl else 0.0
+
+    # Stream upload directly to disk once (serves both Triton LTSA & peak-window readers)
+    ltsa_job_id = uuid.uuid4().hex[:12]
+    ltsa_dir = os.path.join(JOBS_ROOT, f"ltsa_{ltsa_job_id}")
+    disk_path = os.path.join(ltsa_dir, filename)
+    await _save_upload_to_path(file, disk_path)
+
+    full_dur_guess = 0.0
+    try:
+        full_dur_guess = float(sf.info(disk_path).duration)
+    except Exception:
+        full_dur_guess = 0.0
+
+    # --- 1. Streaming Triton LTSA Across ENTIRE Recording First ---
+    ltsa_payload: Optional[dict[str, Any]] = None
+    peak_hint_sec: Optional[float] = None
+    if enable_ltsa and ext not in (".mp4", ".mov", ".avi", ".mkv", ".webm"):
+        default_bin = round(float(min(10.0, max(0.5, (full_dur_guess or 10.0) / 120.0))), 2)
+        time_bin_sec = float(cfg.get("ltsa_time_bin_sec", default_bin))
+        freq_bin_hz = float(cfg.get("ltsa_freq_bin_hz", 200.0))
+        try:
+            ltsa_res = compute_ltsa_from_files(
+                file_paths=[disk_path],
+                time_bin_sec=time_bin_sec,
+                freq_bin_hz=freq_bin_hz,
+                max_freq_hz=float(fmax) if fmax else None,
+                calibration_offset_db=cal_offset,
+            )
+            if len(state.ltsa_jobs) >= 10:
+                old_id = next(iter(state.ltsa_jobs))
+                old_job = state.ltsa_jobs.pop(old_id, None)
+                if old_job and old_job.get("temp_dir") and os.path.isdir(old_job["temp_dir"]):
+                    shutil.rmtree(old_job["temp_dir"], ignore_errors=True)
+            state.ltsa_jobs[ltsa_job_id] = {
+                "file_map": ltsa_res["file_map"],
+                "npz_bytes": ltsa_npz_bytes(ltsa_res),
+                "temp_dir": ltsa_dir,
+            }
+            ltsa_mat = np.asarray(ltsa_res.get("ltsa_db", []), dtype=np.float32)
+            ltsa_times = ltsa_res.get("times", [])
+            if ltsa_mat.ndim == 2 and ltsa_mat.shape[1] > 0 and len(ltsa_times) == ltsa_mat.shape[1]:
+                best_col = int(np.argmax(np.mean(ltsa_mat, axis=0)))
+                peak_hint_sec = max(0.0, float(ltsa_times[best_col]) - LARGE_FILE_WINDOW_SEC * 0.25)
+
+            actogram = compute_diel_actogram([{"filename": filename, "value": 1.0}])
+            total_ltsa_dur = float(ltsa_res.get("total_duration_sec", full_dur_guess))
+            ltsa_payload = {
+                "job_id": ltsa_job_id,
+                **{k: v for k, v in ltsa_res.items() if k != "file_map"},
+                "actogram": actogram,
+                "file_boundaries": [{"filename": filename, "global_start": 0.0, "global_end": total_ltsa_dur}],
+                "file_segments": [
+                    {
+                        "filename": m["filename"],
+                        "global_start": m["global_start"],
+                        "global_end": m["global_end"],
+                    }
+                    for m in ltsa_res["file_map"]
+                ],
+            }
+        except Exception:
+            ltsa_payload = None
+
+    # --- 2. Load Full Audio (<=60s) or Peak-Activity 45s Window (>60s / 300+ MB files) ---
+    y_raw, sr_int, full_dur_sec, scope = _load_audio_from_path(
+        disk_path,
+        filename,
+        mono=False,
+        max_window_sec=LARGE_FILE_WINDOW_SEC,
+        start_sec_hint=peak_hint_sec,
+    )
+    if not enable_ltsa and os.path.isdir(ltsa_dir):
+        shutil.rmtree(ltsa_dir, ignore_errors=True)
+
     y_arr = np.asarray(y_raw, dtype=np.float32)
     channels = int(y_arr.shape[0]) if y_arr.ndim > 1 else 1
     y = np.mean(y_arr, axis=0) if y_arr.ndim > 1 else y_arr
-    if channel_mode == "mono_mix":
-        y_raw_eff = y
-    else:
-        y_raw_eff = y_arr
-
+    y_raw_eff = y if channel_mode == "mono_mix" else y_arr
     dur_sec = round(float(len(y) / max(1, sr_int)), 3)
-    cal_offset = -(sensitivity_dbv + preamp_gain_db) if calibrate_spl else 0.0
 
     # --- Dolphin / PAM DSP Modules ---
     dolphin_payload: Optional[dict[str, Any]] = None
@@ -1284,9 +1511,6 @@ async def run_unified_pipeline(
             click_low_hz=click_highpass_hz,
             sr=sr_int,
         )
-        audible_b64 = time_expand_audio_b64(y, sr_int, slowdown_factor=time_expansion)
-        native_b64 = time_expand_audio_b64(y, sr_int, slowdown_factor=1.0)
-
         dolphin_job_id = uuid.uuid4().hex[:12]
         if len(state.dolphin_jobs) > 15:
             state.dolphin_jobs.pop(next(iter(state.dolphin_jobs)), None)
@@ -1300,13 +1524,17 @@ async def run_unified_pipeline(
             "click_highpass_hz": click_highpass_hz,
             "nyquist_hz": sr_int // 2,
             "duration_sec": dur_sec,
+            "time_expansion": time_expansion,
             "y": y,
             "sr": sr_int,
         }
+        native_b64 = _audio_src_or_url(y, sr_int, f"/api/dolphin/jobs/{dolphin_job_id}/audio?mode=native", slowdown_factor=1.0)
+        audible_b64 = _audio_src_or_url(y, sr_int, f"/api/dolphin/jobs/{dolphin_job_id}/audio?mode=expanded", slowdown_factor=time_expansion)
         dolphin_payload = {
             "job_id": dolphin_job_id,
             "filename": filename,
             "duration_sec": dur_sec,
+            "analysis_scope": scope,
             "sample_rate": sr_int,
             "nyquist_hz": sr_int // 2,
             "clicks_analysis": clicks_res,
@@ -1387,59 +1615,20 @@ async def run_unified_pipeline(
             "filename": filename,
             "taxon": pred.taxon_id,
             "segments": m_res["segments"],
+            "y": y,
+            "sr": sr_int,
         }
+        if not m_res.get("clean_audio_b64"):
+            m_res["clean_audio_b64"] = f"/api/media/jobs/{media_job_id}/audio"
         first_feats = m_res["segments"][0]["features"] if m_res["segments"] else None
         pca = pred.compute_pca_galaxy(target_features=first_feats, label="SEGMENT 001")
         media_payload = {
             "kind": "audio",
             "job_id": media_job_id,
             "filename": filename,
+            "analysis_scope": scope,
             "pca": pca,
             **m_res,
-        }
-
-    # --- Triton LTSA Explorer ---
-    ltsa_payload: Optional[dict[str, Any]] = None
-    if enable_ltsa:
-        ltsa_job_id = uuid.uuid4().hex[:12]
-        ltsa_dir = os.path.join(JOBS_ROOT, f"ltsa_{ltsa_job_id}")
-        os.makedirs(ltsa_dir, exist_ok=True)
-        wav_path = os.path.join(ltsa_dir, f"{base_name}.wav")
-        sf.write(wav_path, y, sr_int)
-        default_bin = round(float(min(5.0, max(0.25, dur_sec / 45.0))), 2)
-        time_bin_sec = float(cfg.get("ltsa_time_bin_sec", default_bin))
-        freq_bin_hz = float(cfg.get("ltsa_freq_bin_hz", 200.0))
-        ltsa_res = compute_ltsa_from_files(
-            file_paths=[wav_path],
-            time_bin_sec=time_bin_sec,
-            freq_bin_hz=freq_bin_hz,
-            max_freq_hz=float(fmax) if fmax else None,
-            calibration_offset_db=cal_offset,
-        )
-        if len(state.ltsa_jobs) >= 10:
-            old_id = next(iter(state.ltsa_jobs))
-            old_job = state.ltsa_jobs.pop(old_id, None)
-            if old_job and old_job.get("temp_dir") and os.path.isdir(old_job["temp_dir"]):
-                shutil.rmtree(old_job["temp_dir"], ignore_errors=True)
-        state.ltsa_jobs[ltsa_job_id] = {
-            "file_map": ltsa_res["file_map"],
-            "npz_bytes": ltsa_npz_bytes(ltsa_res),
-            "temp_dir": ltsa_dir,
-        }
-        actogram = compute_diel_actogram([{"filename": filename, "value": 1.0}])
-        ltsa_payload = {
-            "job_id": ltsa_job_id,
-            **{k: v for k, v in ltsa_res.items() if k != "file_map"},
-            "actogram": actogram,
-            "file_boundaries": [{"filename": filename, "global_start": 0.0, "global_end": dur_sec}],
-            "file_segments": [
-                {
-                    "filename": m["filename"],
-                    "global_start": m["global_start"],
-                    "global_end": m["global_end"],
-                }
-                for m in ltsa_res["file_map"]
-            ],
         }
 
     # --- OSmOSE APLOSE Spectrogram & Optional Auto-Import ---
@@ -1453,12 +1642,24 @@ async def run_unified_pipeline(
             overlap=overlap,
             fmin_hz=0.0,
             fmax_hz=float(fmax) if fmax else None,
+            include_audio_b64=False,
         )
         sess_id = uuid.uuid4().hex[:12]
         if len(state.aplose_sessions) >= 10:
             state.aplose_sessions.pop(next(iter(state.aplose_sessions)), None)
         state.aplose_sessions[sess_id] = {"y": y, "sr": sr_int, "filename": filename}
-        aplose_payload = {"session_id": sess_id, "filename": filename, **spec_res}
+        spec_res["audio_b64"] = _audio_src_or_url(
+            y, sr_int, f"/api/aplose/sessions/{sess_id}/audio?mode=native", slowdown_factor=1.0
+        )
+        spec_res["expanded_audio_b64"] = _audio_src_or_url(
+            y, sr_int, f"/api/aplose/sessions/{sess_id}/audio?mode=expanded", slowdown_factor=0.2
+        )
+        aplose_payload = {
+            "session_id": sess_id,
+            "filename": filename,
+            "analysis_scope": scope,
+            **spec_res,
+        }
 
         if auto_send_to_aplose:
             if dolphin_job_id:
@@ -1491,7 +1692,9 @@ async def run_unified_pipeline(
     return {
         "job_id": run_id,
         "filename": filename,
-        "duration_sec": dur_sec,
+        "duration_sec": full_dur_sec,
+        "analyzed_window_sec": dur_sec,
+        "analysis_scope": scope,
         "sample_rate": sr_int,
         "channels": channels,
         "taxon": taxon_id,
@@ -1533,8 +1736,7 @@ async def build_ltsa(
         for idx, uf in enumerate(files):
             fname = os.path.basename(uf.filename or f"recording_{idx:03d}.wav")
             out_path = os.path.join(temp_dir, f"{idx:03d}_{fname}")
-            with open(out_path, "wb") as f:
-                f.write(await uf.read())
+            await _save_upload_to_path(uf, out_path)
             file_paths.append(out_path)
     elif folder_path:
         if not os.path.isdir(folder_path):
@@ -1793,8 +1995,20 @@ async def aplose_spectrogram(
     fmax_hz: Optional[float] = Form(None),
 ) -> dict[str, Any]:
     filename = os.path.basename(file.filename or "hydrophone.wav")
-    raw_bytes = await file.read()
-    y, sr = _decode_audio_upload(raw_bytes, filename, prefix="aplose")
+    ext = os.path.splitext(filename)[1].lower()
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    tmp_up = os.path.join(JOBS_ROOT, f"aplose_{uuid.uuid4().hex}{ext or '.wav'}")
+    try:
+        await _save_upload_to_path(file, tmp_up)
+        y, sr, _, scope = _load_audio_from_path(tmp_up, filename, mono=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to decode audio: {exc}")
+    finally:
+        if os.path.exists(tmp_up):
+            try:
+                os.remove(tmp_up)
+            except OSError:
+                pass
     spec_res = compute_aplose_spectrogram(
         y=y,
         sr=sr,
@@ -1802,6 +2016,7 @@ async def aplose_spectrogram(
         overlap=overlap,
         fmin_hz=fmin_hz,
         fmax_hz=fmax_hz,
+        include_audio_b64=False,
     )
     session_id = uuid.uuid4().hex[:12]
     if len(state.aplose_sessions) >= 10:
@@ -1811,7 +2026,25 @@ async def aplose_spectrogram(
         "sr": sr,
         "filename": filename,
     }
-    return {"session_id": session_id, "filename": filename, **spec_res}
+    spec_res["audio_b64"] = _audio_src_or_url(
+        y, sr, f"/api/aplose/sessions/{session_id}/audio?mode=native", slowdown_factor=1.0
+    )
+    spec_res["expanded_audio_b64"] = _audio_src_or_url(
+        y, sr, f"/api/aplose/sessions/{session_id}/audio?mode=expanded", slowdown_factor=0.2
+    )
+    return {"session_id": session_id, "filename": filename, "analysis_scope": scope, **spec_res}
+
+
+@app.get("/api/aplose/sessions/{session_id}/audio")
+def stream_aplose_audio(session_id: str, mode: str = Query("native")) -> Response:
+    sess = state.aplose_sessions.get(session_id)
+    if not sess or "y" not in sess:
+        raise HTTPException(status_code=404, detail="APLOSE audio session not found.")
+    factor = 0.2 if mode == "expanded" else 1.0
+    return Response(
+        content=_wav_bytes_from_array(sess["y"], int(sess["sr"]), slowdown_factor=factor),
+        media_type="audio/wav",
+    )
 
 
 class AploseAnnotationCreate(BaseModel):

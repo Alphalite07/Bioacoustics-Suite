@@ -250,13 +250,17 @@ def create_master_timeline_b64(
     fig, ax = plt.subplots(figsize=(14, 3.8), facecolor="#ffffff")
     ax.set_facecolor("#ffffff")
     eff_fmin, eff_fmax, eff_mels = _resolve_freq_bounds(sr, taxon_id=taxon_id, fmax=fmax)
-    S = librosa.feature.melspectrogram(y=y, sr=sr, n_mels=eff_mels, fmin=eff_fmin, fmax=eff_fmax)
+    hop = max(512, len(y) // 1800)
+    S = librosa.feature.melspectrogram(
+        y=y, sr=sr, n_mels=eff_mels, fmin=eff_fmin, fmax=eff_fmax, hop_length=hop
+    )
     peak = float(np.max(S))
     librosa.display.specshow(
         librosa.power_to_db(S, ref=peak if peak > 0 else 1.0),
         x_axis="time",
         y_axis="mel",
         sr=sr,
+        hop_length=hop,
         fmin=eff_fmin,
         fmax=eff_fmax,
         ax=ax,
@@ -307,6 +311,7 @@ def analyze_audio_segments(
     cmap: str = "gray",
     taxon_id: str = "universal",
     fmax: Optional[int] = None,
+    max_segments: int = 35,
 ) -> dict[str, Any]:
     """Denoise, split vocalization intervals, classify each segment, and compute cadence + Praat stats."""
     from .praat import extract_praat_features
@@ -315,7 +320,7 @@ def analyze_audio_segments(
     if y_arr.ndim > 1:
         y_arr = np.mean(y_arr, axis=0)
 
-    if reduce_noise and len(y_arr) > 256:
+    if reduce_noise and 256 < len(y_arr) <= int(sr * 45):
         try:
             y_clean = nr.reduce_noise(y=y_arr, sr=sr, prop_decrease=0.8, stationary=True)
         except Exception:
@@ -326,14 +331,17 @@ def analyze_audio_segments(
     duration = round(float(len(y_clean) / max(1, sr)), 3)
     intervals = librosa.effects.split(y_clean, top_db=silence_thresh)
 
+    kept_intervals = [
+        (int(start), int(end))
+        for start, end in intervals
+        if ((end - start) / max(1, sr)) >= min_length
+    ]
     segments: list[dict[str, Any]] = []
     valid_intervals: list[tuple[tuple[int, int], str]] = []
 
-    for start, end in intervals:
+    for start, end in kept_intervals[: max(1, int(max_segments))]:
         seg = y_clean[start:end]
         seg_dur = len(seg) / max(1, sr)
-        if seg_dur < min_length:
-            continue
 
         spec_gray = audio_to_pil_spectrogram(
             seg, sr, cmap="gray", taxon_id=taxon_id, fmax=fmax
@@ -384,13 +392,14 @@ def analyze_audio_segments(
             }
         )
 
-    # Inter-Call Interval (ICI) & Call Rate telemetry (vital for bird & cetacean acoustic surveys)
+    # Inter-Call Interval (ICI) & Call Rate telemetry across all detected intervals
+    all_times = [(round(s / sr, 3), round(e / sr, 3)) for s, e in kept_intervals]
     ici_list = [
-        round(segments[i]["start_sec"] - segments[i - 1]["end_sec"], 3)
-        for i in range(1, len(segments))
+        round(all_times[i][0] - all_times[i - 1][1], 3)
+        for i in range(1, len(all_times))
     ]
     mean_ici = round(float(np.mean(ici_list)), 3) if ici_list else None
-    call_rate = round(len(segments) / duration, 3) if duration > 0 else 0.0
+    call_rate = round(len(kept_intervals) / duration, 3) if duration > 0 else 0.0
 
     timeline_b64 = create_master_timeline_b64(
         y_clean, sr, valid_intervals, cmap=cmap, taxon_id=taxon_id, fmax=fmax
@@ -408,6 +417,7 @@ def analyze_audio_segments(
         "nyquist_hz": int(sr // 2),
         "model_trained": predictor.is_trained,
         "segment_count": len(segments),
+        "total_intervals_detected": len(kept_intervals),
         "call_rate_hz": call_rate,
         "mean_ici_sec": mean_ici,
         "segments": segments,
@@ -416,7 +426,7 @@ def analyze_audio_segments(
             "times": [round(float(t), 4) for t in wave_times],
             "amplitudes": [round(float(a), 5) for a in wave_ds],
         },
-        "clean_audio_b64": _wav_bytes_b64(y_clean, sr),
+        "clean_audio_b64": _wav_bytes_b64(y_clean, sr) if len(y_clean) <= int(sr * 25) else "",
     }
 
 
@@ -439,21 +449,24 @@ def compute_forensics(
     rms = float(np.sqrt(np.mean(y_arr**2)))
     rms_db = round(float(20.0 * np.log10(max(rms, 1e-9))), 2)
 
-    zcr = librosa.feature.zero_crossing_rate(y_arr)[0]
-    centroid = librosa.feature.spectral_centroid(y=y_arr, sr=sr)[0]
-    bandwidth = librosa.feature.spectral_bandwidth(y=y_arr, sr=sr)[0]
-    flatness = librosa.feature.spectral_flatness(y=y_arr)[0]
+    hop = max(512, len(y_arr) // 2000)
+    zcr = librosa.feature.zero_crossing_rate(y_arr, hop_length=hop)[0]
+    centroid = librosa.feature.spectral_centroid(y=y_arr, sr=sr, hop_length=hop)[0]
+    bandwidth = librosa.feature.spectral_bandwidth(y=y_arr, sr=sr, hop_length=hop)[0]
+    flatness = librosa.feature.spectral_flatness(y=y_arr, hop_length=hop)[0]
 
     eff_fmin, eff_fmax, eff_mels = _resolve_freq_bounds(sr, taxon_id=taxon_id, fmax=fmax)
     mel = librosa.feature.melspectrogram(
-        y=y_arr, sr=sr, n_mels=eff_mels, fmin=eff_fmin, fmax=eff_fmax
+        y=y_arr, sr=sr, n_mels=eff_mels, fmin=eff_fmin, fmax=eff_fmax, hop_length=hop
     )
     mel_peak = float(np.max(mel))
     mel_db = librosa.power_to_db(mel, ref=mel_peak if mel_peak > 0 else 1.0)
-    mfccs = librosa.feature.mfcc(y=y_arr, sr=sr, n_mfcc=13)
+    mfccs = librosa.feature.mfcc(y=y_arr, sr=sr, n_mfcc=13, hop_length=hop)
 
-    fft_mag = np.abs(np.fft.rfft(y_arr))
-    fft_freqs = np.fft.rfftfreq(len(y_arr), d=1.0 / sr)
+    # Bounded dominant frequency FFT (avoid 100M+ point single FFT on long deployments)
+    fft_slice = y_arr[: min(len(y_arr), 131072)]
+    fft_mag = np.abs(np.fft.rfft(fft_slice))
+    fft_freqs = np.fft.rfftfreq(len(fft_slice), d=1.0 / sr)
     dom_freq = round(float(fft_freqs[int(np.argmax(fft_mag))]) if len(fft_mag) > 0 else 0.0, 1)
 
     fig, axes = plt.subplots(3, 1, figsize=(11, 8.5), facecolor="#ffffff")
@@ -466,13 +479,19 @@ def compute_forensics(
         for spine in ax.spines.values():
             spine.set_edgecolor("#e4e4e7")
 
-    librosa.display.waveshow(y_arr, sr=sr, ax=axes[0], color="#1d4ed8")
+    plot_step = max(1, len(y_arr) // 4000)
+    plot_y = y_arr[::plot_step]
+    plot_t = np.linspace(0.0, duration, num=len(plot_y))
+    axes[0].plot(plot_t, plot_y, color="#1d4ed8", linewidth=0.7)
+    axes[0].set_xlim(0.0, max(0.01, duration))
+    axes[0].set_xlabel("Time (s)")
     axes[0].set_title("Waveform (Amplitude vs Time)", fontsize=11, weight="semibold")
     librosa.display.specshow(
         mel_db,
         x_axis="time",
         y_axis="mel",
         sr=sr,
+        hop_length=hop,
         fmin=eff_fmin,
         fmax=eff_fmax,
         ax=axes[1],
@@ -481,7 +500,7 @@ def compute_forensics(
     axes[1].set_title(
         f"Mel-Spectrogram ({eff_fmin}–{eff_fmax} Hz)", fontsize=11, weight="semibold"
     )
-    librosa.display.specshow(mfccs, x_axis="time", ax=axes[2], cmap="coolwarm")
+    librosa.display.specshow(mfccs, x_axis="time", sr=sr, hop_length=hop, ax=axes[2], cmap="coolwarm")
     axes[2].set_title("MFCC Signature (1-13)", fontsize=11, weight="semibold")
     plt.tight_layout()
     composite_b64 = _png_bytes_b64(fig)
@@ -491,12 +510,12 @@ def compute_forensics(
     w_vals = y_arr[::w_step]
     w_times = np.linspace(0.0, duration, num=len(w_vals))
 
-    frame_times = librosa.frames_to_time(np.arange(len(centroid)), sr=sr)
+    frame_times = librosa.frames_to_time(np.arange(len(centroid)), sr=sr, hop_length=hop)
 
     t_step = max(1, mel_db.shape[1] // 220)
     mel_ds = mel_db[:, ::t_step]
     mfcc_ds = mfccs[:, ::t_step]
-    spec_times = librosa.frames_to_time(np.arange(0, mel_db.shape[1], t_step), sr=sr)
+    spec_times = librosa.frames_to_time(np.arange(0, mel_db.shape[1], t_step), sr=sr, hop_length=hop)
     mel_freqs = librosa.mel_frequencies(n_mels=eff_mels, fmin=eff_fmin, fmax=eff_fmax)
 
     return {

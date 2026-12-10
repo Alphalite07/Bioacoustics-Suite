@@ -646,8 +646,8 @@ def detect_gpl_events(
     band_S = S[mask, :]
 
     bg_floor = np.median(band_S, axis=1, keepdims=True) + 1e-12
-    whitened = band_S / bg_floor
-    gpl_energy = np.sum(whitened ** max(1.0, float(nu)), axis=0)
+    whitened = (band_S / bg_floor).astype(np.float64)
+    gpl_energy = np.sum(np.clip(whitened, 0.0, 1e6) ** max(1.0, float(nu)), axis=0)
     gpl_floor = float(np.median(gpl_energy)) + 1e-12
     gpl_db = 10.0 * np.log10(np.maximum(gpl_energy, 1e-12) / gpl_floor)
 
