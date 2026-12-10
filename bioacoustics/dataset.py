@@ -238,6 +238,48 @@ def train_acoustic_model(
             progress_cb(epoch_metrics)
 
     model.load_state_dict(best_model_wts)
+
+    eval_summary: Optional[dict[str, Any]] = None
+    eval_phase = "val" if has_val else "train"
+    if eval_phase in dataloaders and dataset_sizes.get(eval_phase, 0) > 0:
+        model.eval()
+        n_cls = len(class_names)
+        cm = np.zeros((n_cls, n_cls), dtype=int)
+        with torch.no_grad():
+            for inputs, labels in dataloaders[eval_phase]:
+                inputs, labels = inputs.to(device), labels.to(device)
+                outputs = model(inputs)
+                _, preds = torch.max(outputs, 1)
+                for t_idx, p_idx in zip(labels.cpu().tolist(), preds.cpu().tolist()):
+                    cm[int(t_idx), int(p_idx)] += 1
+
+        per_class = []
+        f1_vals = []
+        for idx, cname in enumerate(class_names):
+            tp = int(cm[idx, idx])
+            fp = int(np.sum(cm[:, idx]) - tp)
+            fn = int(np.sum(cm[idx, :]) - tp)
+            prec = tp / max(1, tp + fp)
+            rec = tp / max(1, tp + fn)
+            f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
+            f1_vals.append(f1)
+            per_class.append(
+                {
+                    "class": cname,
+                    "precision": round(prec, 3),
+                    "recall": round(rec, 3),
+                    "f1": round(f1, 3),
+                    "support": int(np.sum(cm[idx, :])),
+                }
+            )
+        eval_summary = {
+            "split": eval_phase,
+            "classes": class_names,
+            "confusion_matrix": cm.tolist(),
+            "per_class": per_class,
+            "macro_f1": round(float(np.mean(f1_vals)) if f1_vals else 0.0, 3),
+        }
+
     checkpoint = {
         "state_dict": model.state_dict(),
         "classes": class_names,
@@ -245,6 +287,7 @@ def train_acoustic_model(
         "fmin": profile.fmin,
         "fmax": profile.fmax,
         "n_mels": profile.n_mels,
+        "evaluation": eval_summary,
     }
     torch.save(checkpoint, out_model_path)
     if device.type == "cuda":
@@ -258,6 +301,7 @@ def train_acoustic_model(
         "device": device.type,
         "best_val_acc": round(best_val_acc, 4) if has_val else None,
         "history": history,
+        "evaluation": eval_summary,
     }
 
 

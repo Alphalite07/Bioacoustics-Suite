@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react'
-import { Download, Loader2, Upload } from 'lucide-react'
+import { ArrowRight, Download, Loader2, Upload } from 'lucide-react'
 import PlotlyChart from '../components/PlotlyChart'
 import Galaxy3D from '../components/Galaxy3D'
 
-export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady }) {
+export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady, onSendToAplose = null }) {
   const [file, setFile] = useState(null)
   const [silenceThresh, setSilenceThresh] = useState(25)
   const [minLength, setMinLength] = useState(0.15)
   const [minConf, setMinConf] = useState(0)
   const [fmaxOverride, setFmaxOverride] = useState('')
   const [reduceNoise, setReduceNoise] = useState(true)
+  const [imageMode, setImageMode] = useState('auto')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
@@ -37,6 +38,7 @@ export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady })
       form.append('reduce_noise', String(reduceNoise))
       if (fmaxOverride) form.append('fmax', String(fmaxOverride))
       form.append('cmap', cmap)
+      form.append('image_mode', imageMode)
 
       const res = await fetch('/api/analyze/media', { method: 'POST', body: form })
       const data = await res.json()
@@ -100,7 +102,7 @@ export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady })
               </span>
               <input
                 type="file"
-                accept=".wav,.mp3,.ogg,.flac,.mp4,.mov,.avi,.mkv,.png,.jpg,.jpeg"
+                accept=".wav,.mp3,.ogg,.flac,.mp4,.mov,.avi,.mkv,.png,.jpg,.jpeg,.webp"
                 className="hidden"
                 onChange={(e) => {
                   setFile(e.target.files?.[0] || null)
@@ -109,6 +111,14 @@ export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady })
                 }}
               />
             </label>
+            <div className="mt-2 flex items-center justify-between text-[11px] text-zinc-500">
+              <span>Image classifier mode:</span>
+              <select value={imageMode} onChange={(e) => setImageMode(e.target.value)} className="rounded border border-zinc-300 bg-white px-2 py-0.5 text-[11px] text-zinc-800">
+                <option value="auto">Auto (Spectrogram / Photo)</option>
+                <option value="visual">Dolphin / Wildlife Photo ID</option>
+                <option value="acoustic">Acoustic Spectrogram</option>
+              </select>
+            </div>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:col-span-7">
@@ -267,13 +277,32 @@ export default function AnalyzerTab({ cmap, taxonId, taxonProfile, modelReady })
                 {result.mean_ici_sec !== null ? `${result.mean_ici_sec} s` : '—'}
               </div>
             </div>
-            <div className="panel flex items-center gap-2 p-3.5">
+            <div className="panel flex flex-wrap items-center gap-1.5 p-3">
               <a href={`/api/media/jobs/${result.job_id}/csv`} className="btn-secondary flex-1">
                 <Download className="h-3.5 w-3.5" /> CSV
+              </a>
+              <a href={`/api/media/jobs/${result.job_id}/textgrid`} className="btn-secondary flex-1" title="Praat TextGrid">
+                <Download className="h-3.5 w-3.5" /> TextGrid
               </a>
               <a href={`/api/media/jobs/${result.job_id}/zip`} className="btn-primary flex-1">
                 <Download className="h-3.5 w-3.5" /> ZIP
               </a>
+              {onSendToAplose && file && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch('/api/aplose/campaigns/default_campaign/import-detections', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ source_kind: 'media', job_id: result.job_id, dataset: 'slicer' }),
+                    })
+                    onSendToAplose({ file, campaign: 'default_campaign' })
+                  }}
+                  className="btn-secondary w-full mt-1"
+                >
+                  <ArrowRight className="h-3.5 w-3.5" /> Verify in APLOSE
+                </button>
+              )}
             </div>
           </div>
 

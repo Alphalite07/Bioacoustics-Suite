@@ -197,6 +197,33 @@ export default function BatchTab({ taxonId, taxonProfile }) {
             </div>
           </div>
 
+          {data.actogram && data.actogram.dates.length > 0 && (
+            <div className="panel p-4">
+              <div className="mb-2 flex flex-wrap items-center justify-between text-xs">
+                <span className="font-semibold text-zinc-900">Diel &amp; Lunar Activity Actogram</span>
+                <span className="font-mono text-[11px] text-zinc-500">
+                  Day: {data.actogram.daytime_total} · Night: {data.actogram.nighttime_total} · Lunar Illum: {(data.actogram.mean_lunar_illumination * 100).toFixed(0)}%
+                </span>
+              </div>
+              <PlotlyChart
+                className="h-48 w-full"
+                data={[
+                  {
+                    type: 'heatmap',
+                    x: data.actogram.hours,
+                    y: data.actogram.dates,
+                    z: data.actogram.matrix,
+                    colorscale: 'YlGnBu',
+                  },
+                ]}
+                layout={{
+                  xaxis: { title: 'Hour of Day (UTC)', dtick: 2 },
+                  yaxis: { title: 'Date' },
+                }}
+              />
+            </div>
+          )}
+
           <div className="panel p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2.5">
               <span className="text-xs font-semibold text-zinc-900">

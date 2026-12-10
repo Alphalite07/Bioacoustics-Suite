@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import os
+import sys
 import torch
 
 from .taxa import TAXA_PROFILES, get_taxon_profile
+
+
+def get_resource_path(rel_path: str) -> str:
+    """Resolve bundled read-only assets cleanly in both source and PyInstaller frozen .exe mode."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(base, rel_path)
 
 BEHAVIOR_CLASSES = ["stand", "walk", "sit", "roll"]
 BEHAVIOR_CLASS_MAP = {name: idx for idx, name in enumerate(BEHAVIOR_CLASSES)}

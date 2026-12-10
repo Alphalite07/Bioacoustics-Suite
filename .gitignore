@@ -6,6 +6,7 @@ win_env/
 frontend/node_modules/
 
 # User-uploaded data, trained weights & temporary artifacts
+annotations/
 dataset/
 raw_images/*
 !raw_images/.gitkeep

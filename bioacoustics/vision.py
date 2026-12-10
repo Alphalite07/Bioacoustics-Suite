@@ -285,3 +285,93 @@ def analyze_video_kinematics(
         "trajectory": trajectory,
         "spatial_summary": spatial_summary,
     }
+
+
+def correlate_audio_and_kinematics(
+    video_path: str, trajectory: list[dict[str, Any]], bin_sec: float = 0.5
+) -> dict[str, Any]:
+    """
+    Multimodal Audio-Visual Fusion: extract audio track from video, compute time-binned
+    acoustic RMS energy + TKEO burst peaks, and align with kinematic speed from ByteTrack.
+    """
+    import io
+    import librosa
+    from .audio import extract_audio_from_video_bytes
+    from .dolphin import _tkeo
+
+    if not os.path.exists(video_path):
+        raise FileNotFoundError(f"Video not found: {video_path}")
+
+    with open(video_path, "rb") as f:
+        raw_vid = f.read()
+
+    ext = os.path.splitext(video_path)[1].lower() or ".mp4"
+    try:
+        wav_bytes = extract_audio_from_video_bytes(raw_vid, suffix=ext)
+        y, sr = librosa.load(io.BytesIO(wav_bytes), sr=None)
+    except Exception as exc:
+        return {
+            "audio_available": False,
+            "note": f"No extractable audio track found ({exc}).",
+            "bins": [],
+            "correlation_r": None,
+        }
+
+    dur = len(y) / float(max(1, sr))
+    n_bins = max(1, int(np.ceil(dur / max(0.1, float(bin_sec)))))
+    tkeo = _tkeo(y)
+
+    # Compute binned speed from trajectory
+    speed_by_bin: dict[int, list[float]] = {}
+    for i in range(1, len(trajectory)):
+        dt = float(trajectory[i]["sec"]) - float(trajectory[i - 1]["sec"])
+        if dt <= 0:
+            continue
+        dist = float(
+            np.hypot(
+                trajectory[i]["cx"] - trajectory[i - 1]["cx"],
+                trajectory[i]["cy"] - trajectory[i - 1]["cy"],
+            )
+        )
+        b_idx = min(n_bins - 1, max(0, int(float(trajectory[i]["sec"]) / bin_sec)))
+        speed_by_bin.setdefault(b_idx, []).append(dist / dt)
+
+    bins: list[dict[str, Any]] = []
+    rms_vals: list[float] = []
+    spd_vals: list[float] = []
+    for b in range(n_bins):
+        t0 = b * bin_sec
+        t1 = min(dur, (b + 1) * bin_sec)
+        s_i = int(round(t0 * sr))
+        e_i = int(round(t1 * sr))
+        seg = y[s_i:e_i]
+        seg_tk = tkeo[s_i:e_i]
+        rms_db = (
+            round(float(20.0 * np.log10(max(float(np.sqrt(np.mean(seg**2))), 1e-7))), 2)
+            if len(seg) > 0
+            else -80.0
+        )
+        burst_score = round(float(np.max(seg_tk) / (np.median(tkeo) + 1e-9)), 2) if len(seg_tk) > 0 else 0.0
+        mean_spd = round(float(np.mean(speed_by_bin[b])), 4) if b in speed_by_bin else 0.0
+        bins.append(
+            {
+                "sec": round((t0 + t1) * 0.5, 2),
+                "rms_db": rms_db,
+                "acoustic_burst": burst_score,
+                "kinematic_speed": mean_spd,
+            }
+        )
+        rms_vals.append(rms_db)
+        spd_vals.append(mean_spd)
+
+    corr_r = None
+    if len(bins) >= 3 and np.std(rms_vals) > 1e-6 and np.std(spd_vals) > 1e-6:
+        corr_r = round(float(np.corrcoef(rms_vals, spd_vals)[0, 1]), 3)
+
+    return {
+        "audio_available": True,
+        "sample_rate": int(sr),
+        "duration_sec": round(dur, 2),
+        "correlation_r": corr_r,
+        "bins": bins,
+    }

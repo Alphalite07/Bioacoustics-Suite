@@ -223,6 +223,11 @@ def extract_whistle_contours(
             if (i - start_i) >= min_frames:
                 seg_hz = smoothed_hz[start_i:i]
                 shape, infl = _classify_whistle_shape(seg_hz)
+                contour_seg = np.interp(
+                    np.linspace(0.0, 1.0, 16),
+                    np.linspace(0.0, 1.0, len(seg_hz)),
+                    seg_hz,
+                )
                 whistles.append(
                     {
                         "id": len(whistles) + 1,
@@ -237,11 +242,17 @@ def extract_whistle_contours(
                         "freq_range_hz": round(float(np.max(seg_hz) - np.min(seg_hz)), 1),
                         "inflections": infl,
                         "sweep_shape": shape,
+                        "contour_hz": [round(float(v), 1) for v in contour_seg],
                     }
                 )
     if in_seg and (len(active) - start_i) >= min_frames:
         seg_hz = smoothed_hz[start_i:]
         shape, infl = _classify_whistle_shape(seg_hz)
+        contour_seg = np.interp(
+            np.linspace(0.0, 1.0, 16),
+            np.linspace(0.0, 1.0, len(seg_hz)),
+            seg_hz,
+        )
         whistles.append(
             {
                 "id": len(whistles) + 1,
@@ -256,6 +267,7 @@ def extract_whistle_contours(
                 "freq_range_hz": round(float(np.max(seg_hz) - np.min(seg_hz)), 1),
                 "inflections": infl,
                 "sweep_shape": shape,
+                "contour_hz": [round(float(v), 1) for v in contour_seg],
             }
         )
 

@@ -16,6 +16,8 @@ export default function SentinelTab({ status, onRefreshStatus }) {
   const [error, setError] = useState('')
   const [saveClass, setSaveClass] = useState('stand')
   const [saveMsg, setSaveMsg] = useState('')
+  const [fusion, setFusion] = useState(null)
+  const [fusionLoading, setFusionLoading] = useState(false)
 
   useEffect(() => {
     if (!file) {
@@ -92,6 +94,24 @@ export default function SentinelTab({ status, onRefreshStatus }) {
       onRefreshStatus?.()
     } catch (err) {
       setError(err.message)
+    }
+  }
+
+  const runAudioFusion = async () => {
+    if (!jobId) return
+    setFusionLoading(true)
+    setError('')
+    try {
+      const form = new FormData()
+      form.append('bin_sec', '0.5')
+      const res = await fetch(`/api/vision/jobs/${jobId}/fuse-audio`, { method: 'POST', body: form })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.detail || 'Audio-visual fusion failed')
+      setFusion(json)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setFusionLoading(false)
     }
   }
 
@@ -366,6 +386,70 @@ export default function SentinelTab({ status, onRefreshStatus }) {
               {saveMsg && <div className="w-full text-xs text-emerald-700">{saveMsg}</div>}
             </div>
           )}
+
+          <div className="panel p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold text-zinc-900">
+                  Multimodal Audio-Visual Fusion
+                </div>
+                <div className="text-[11px] text-zinc-500">
+                  Correlate acoustic vocal/burst energy in the video soundtrack with ByteTrack locomotion speed.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={runAudioFusion}
+                disabled={fusionLoading}
+                className="btn-secondary"
+              >
+                {fusionLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Correlate Audio &amp; Kinematics
+              </button>
+            </div>
+
+            {fusion && !fusion.audio_available && (
+              <p className="text-xs text-zinc-500">{fusion.note}</p>
+            )}
+
+            {fusion && fusion.audio_available && fusion.bins?.length > 0 && (
+              <div className="space-y-2">
+                <div className="font-mono text-[11px] text-zinc-600">
+                  Audio SR: {fusion.sample_rate} Hz · Pearson r(RMS dB, Speed) ={' '}
+                  {fusion.correlation_r !== null ? fusion.correlation_r : '—'}
+                </div>
+                <PlotlyChart
+                  className="h-64 w-full"
+                  data={[
+                    {
+                      type: 'scatter',
+                      mode: 'lines',
+                      name: 'Audio RMS (dB)',
+                      x: fusion.bins.map((b) => b.sec),
+                      y: fusion.bins.map((b) => b.rms_db),
+                      line: { color: '#1d4ed8', width: 1.5 },
+                    },
+                    {
+                      type: 'scatter',
+                      mode: 'lines',
+                      name: 'Kinematic Speed',
+                      yaxis: 'y2',
+                      x: fusion.bins.map((b) => b.sec),
+                      y: fusion.bins.map((b) => b.kinematic_speed),
+                      line: { color: '#dc2626', width: 1.5 },
+                    },
+                  ]}
+                  layout={{
+                    title: { text: 'Synchronized Acoustic Energy vs. Locomotion Speed', font: { size: 12 } },
+                    xaxis: { title: 'Time (s)' },
+                    yaxis: { title: 'RMS (dB)' },
+                    yaxis2: { title: 'Speed (norm/s)', overlaying: 'y', side: 'right' },
+                    legend: { orientation: 'h', y: 1.15 },
+                  }}
+                />
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

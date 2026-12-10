@@ -96,6 +96,9 @@ export default function ForensicsTab({ cmap, taxonId, taxonProfile }) {
                 <a href={`/api/forensics/jobs/${data.job_id}/report`} className="btn-secondary">
                   <Download className="h-3.5 w-3.5" /> Report (.txt)
                 </a>
+                <a href={`/api/forensics/jobs/${data.job_id}/textgrid`} className="btn-secondary">
+                  <Download className="h-3.5 w-3.5" /> Praat (.TextGrid)
+                </a>
                 <a href={`/api/forensics/jobs/${data.job_id}/npz`} className="btn-primary">
                   <Download className="h-3.5 w-3.5" /> Omni Matrix (.npz)
                 </a>
@@ -124,7 +127,7 @@ export default function ForensicsTab({ cmap, taxonId, taxonProfile }) {
           )}
 
           {ps && (
-            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="grid gap-3 sm:grid-cols-4 lg:grid-cols-8">
               {[
                 ['Avg Pitch (F0)', `${ps.avg_pitch_hz} Hz`],
                 ['Peak Pitch (F0)', `${ps.peak_pitch_hz} Hz`],
@@ -132,10 +135,12 @@ export default function ForensicsTab({ cmap, taxonId, taxonProfile }) {
                 ['Peak Intensity', `${ps.peak_intensity_db} dB`],
                 ['Harmonicity (HNR)', `${ps.avg_hnr_db} dB`],
                 ['Avg Formant F1', `${ps.avg_f1_hz} Hz`],
+                ['Jitter / Shimmer', `${ps.jitter_local_pct ?? 0}% / ${ps.shimmer_local_pct ?? 0}%`],
+                ['LTAS Slope', `${ps.ltas_slope_db ?? 0} dB`],
               ].map(([label, val]) => (
-                <div key={label} className="panel p-3.5">
+                <div key={label} className="panel p-3">
                   <div className="label-caps">{label}</div>
-                  <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-zinc-900">{val}</div>
+                  <div className="mt-1 font-mono text-xs font-semibold tabular-nums text-zinc-900">{val}</div>
                 </div>
               ))}
             </div>

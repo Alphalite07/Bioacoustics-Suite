@@ -1,15 +1,27 @@
-"""Desktop window launcher using PyWebView over the FastAPI Bioacoustics Server."""
+"""Desktop window launcher using PyWebView over an embedded FastAPI Bioacoustics Server."""
+
+from __future__ import annotations
 
 import os
-import subprocess
+import socket
 import sys
+import threading
 import time
 import urllib.request
 
+import uvicorn
 import webview
 
 
-def wait_for_server(url: str, timeout: float = 20.0) -> bool:
+def _find_free_port(start_port: int = 8000, max_tries: int = 20) -> int:
+    for p in range(start_port, start_port + max_tries):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex(("127.0.0.1", p)) != 0:
+                return p
+    return start_port
+
+
+def wait_for_server(url: str, timeout: float = 25.0) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -17,28 +29,33 @@ def wait_for_server(url: str, timeout: float = 20.0) -> bool:
                 if resp.status == 200:
                     return True
         except Exception:
-            time.sleep(0.35)
+            time.sleep(0.25)
     return False
 
 
 def main() -> None:
     os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+    if getattr(sys, "frozen", False):
+        os.chdir(os.path.dirname(sys.executable))
+
+    from bioacoustics.api import app
+
     host = "127.0.0.1"
-    port = "8000"
+    port = _find_free_port(8000)
     base_url = f"http://{host}:{port}"
 
-    proc = subprocess.Popen(
-        [sys.executable, "server.py", "--host", host, "--port", port],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning")
+    server = uvicorn.Server(config)
+
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
 
     try:
         if not wait_for_server(f"{base_url}/api/health", timeout=25.0):
             raise RuntimeError("Bioacoustics backend server failed to start in time.")
 
         webview.create_window(
-            title="Omni-Modal Bioacoustics Suite",
+            title="Bioacoustics Suite",
             url=base_url,
             width=1440,
             height=920,
@@ -46,11 +63,8 @@ def main() -> None:
         )
         webview.start()
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        server.should_exit = True
+        thread.join(timeout=3.0)
 
 
 if __name__ == "__main__":

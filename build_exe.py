@@ -1,0 +1,75 @@
+"""Build standalone Windows .exe bundles (Desktop App & Server) via PyInstaller."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Package Bioacoustics Suite as Windows .exe")
+    parser.add_argument(
+        "--mode",
+        choices=["desktop", "server", "both"],
+        default="both",
+        help="Which executable target to build (default: both)",
+    )
+    parser.add_argument("--onefile", action="store_true", help="Bundle into single .exe file")
+    args = parser.parse_args()
+
+    if not os.path.isdir(os.path.join("frontend", "dist")):
+        raise SystemExit("Missing frontend/dist. Run 'npm --prefix frontend run build' first.")
+
+    try:
+        import PyInstaller  # noqa: F401
+    except ImportError as exc:
+        raise SystemExit(
+            "PyInstaller is not installed in this environment.\n"
+            "Install it with: uv pip install pyinstaller (or pip install pyinstaller)"
+        ) from exc
+
+    sep = ";" if os.name == "nt" else ":"
+    common_flags = [
+        "--noconfirm",
+        "--clean",
+        "--onefile" if args.onefile else "--onedir",
+        "--add-data",
+        f"frontend/dist{sep}frontend/dist",
+        "--add-data",
+        f"bioacoustics{sep}bioacoustics",
+        "--collect-all",
+        "parselmouth",
+        "--collect-all",
+        "librosa",
+        "--collect-all",
+        "soundfile",
+        "--collect-all",
+        "webview",
+        "--hidden-import",
+        "uvicorn.logging",
+        "--hidden-import",
+        "uvicorn.loops.auto",
+        "--hidden-import",
+        "uvicorn.protocols.http.auto",
+        "--hidden-import",
+        "uvicorn.protocols.websockets.auto",
+        "--hidden-import",
+        "uvicorn.lifespan.on",
+    ]
+
+    targets: list[tuple[str, str, list[str]]] = []
+    if args.mode in ("server", "both"):
+        targets.append(("BioacousticsSuite_Server", "server.py", []))
+    if args.mode in ("desktop", "both"):
+        targets.append(("BioacousticsSuite_Desktop", "launch_desktop.py", ["--windowed"]))
+
+    for name, entry, extra in targets:
+        cmd = [sys.executable, "-m", "PyInstaller", "--name", name, *common_flags, *extra, entry]
+        print("Running:", " ".join(cmd))
+        subprocess.run(cmd, check=True)
+
+
+if __name__ == "__main__":
+    main()

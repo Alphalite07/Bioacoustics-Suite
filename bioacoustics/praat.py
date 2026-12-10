@@ -160,6 +160,15 @@ def _summarize_arrays(
     f1_mean = round(_safe_nanmean(f1, 0.0), 2)
     f2_mean = round(_safe_nanmean(f2, 0.0), 2)
     f3_mean = round(_safe_nanmean(f3, 0.0), 2)
+    formant_disp = round((f3_mean - f1_mean) / 2.0, 2) if f3_mean > f1_mean > 0 else 0.0
+
+    # LTAS spectral slope (high vs low spectrogram energy dB)
+    if spectrogram.ndim == 2 and spectrogram.shape[0] >= 4:
+        spec_db = 10.0 * np.log10(np.maximum(np.mean(spectrogram, axis=1), 1e-12))
+        mid_f = len(spec_db) // 2
+        ltas_slope = round(float(np.mean(spec_db[mid_f:]) - np.mean(spec_db[:mid_f])), 2)
+    else:
+        ltas_slope = 0.0
 
     hnr_class, hnr_insight = classify_hnr(
         hnr_mean, taxon_id=taxon_id, pitch_mean=pitch_mean, voiced_pct=voiced_pct
@@ -194,6 +203,8 @@ def _summarize_arrays(
             "avg_f1_hz": f1_mean,
             "avg_f2_hz": f2_mean,
             "avg_f3_hz": f3_mean,
+            "formant_dispersion_hz": formant_disp,
+            "ltas_slope_db": ltas_slope,
             "hnr_classification": hnr_class,
             "hnr_insight": hnr_insight,
         },
@@ -287,6 +298,25 @@ def extract_praat_features(
             f2 = np.array([np.nan], dtype=np.float64)
             f3 = np.array([np.nan], dtype=np.float64)
 
+        jitter_pct = 0.0
+        shimmer_pct = 0.0
+        try:
+            pp = parselmouth.praat.call(
+                sound, "To PointProcess (periodic, cc)", pitch_floor, pitch_ceiling
+            )
+            jit = parselmouth.praat.call(
+                pp, "Get jitter (local)", 0.0, 0.0, 0.0001, 0.02, 1.3
+            )
+            shim = parselmouth.praat.call(
+                [sound, pp], "Get shimmer (local)", 0.0, 0.0, 0.0001, 0.02, 1.3, 1.6
+            )
+            if np.isfinite(jit):
+                jitter_pct = round(float(jit) * 100.0, 3)
+            if np.isfinite(shim):
+                shimmer_pct = round(float(shim) * 100.0, 3)
+        except Exception:
+            pass
+
         raw_arrays = {
             "spectrogram": spectrogram,
             "pitch": pitch,
@@ -307,6 +337,8 @@ def extract_praat_features(
             duration=duration,
             taxon_id=profile.id,
         )
+        parsed["summary"]["jitter_local_pct"] = jitter_pct
+        parsed["summary"]["shimmer_local_pct"] = shimmer_pct
         return {**parsed, "raw_arrays": raw_arrays}
     finally:
         if tmp_path and os.path.exists(tmp_path):
@@ -455,7 +487,66 @@ def format_bioacoustic_report(
             f"Average F1:     {summary['avg_f1_hz']:.1f} Hz",
             f"Average F2:     {summary['avg_f2_hz']:.1f} Hz",
             f"Average F3:     {summary['avg_f3_hz']:.1f} Hz",
+            f"Jitter (local): {summary.get('jitter_local_pct', 0.0):.3f}%",
+            f"Shimmer(local): {summary.get('shimmer_local_pct', 0.0):.3f}%",
+            f"LTAS Slope:     {summary.get('ltas_slope_db', 0.0):.2f} dB",
             "=" * 58,
         ]
     )
     return "\n".join(lines)
+
+
+def export_praat_textgrid(
+    intervals: list[dict[str, Any]],
+    total_duration: float,
+    tier_name: str = "vocalizations",
+) -> str:
+    """Export time-aligned intervals into standard Praat ooTextFile TextGrid format."""
+    dur = max(0.01, float(total_duration))
+    cleaned: list[tuple[float, float, str]] = []
+    for item in sorted(intervals, key=lambda x: float(x.get("start_time", x.get("start_sec", 0.0)))):
+        t0 = max(0.0, min(dur, float(item.get("start_time", item.get("start_sec", 0.0)))))
+        t1 = max(t0 + 0.001, min(dur, float(item.get("end_time", item.get("end_sec", t0 + 0.05)))))
+        lbl = str(item.get("label", item.get("pred_label", item.get("sweep_shape", "call")))).replace('"', "'")
+        cleaned.append((t0, t1, lbl))
+
+    # Build contiguous non-overlapping Praat IntervalTier segments
+    full_intervals: list[tuple[float, float, str]] = []
+    cursor = 0.0
+    for t0, t1, lbl in cleaned:
+        t0 = max(cursor, t0)
+        if t1 <= t0:
+            continue
+        if t0 > cursor + 1e-4:
+            full_intervals.append((cursor, t0, ""))
+        full_intervals.append((t0, t1, lbl))
+        cursor = t1
+    if cursor < dur - 1e-4 or not full_intervals:
+        full_intervals.append((cursor, dur, ""))
+
+    lines = [
+        'File type = "ooTextFile"',
+        'Object class = "TextGrid"',
+        "",
+        "xmin = 0",
+        f"xmax = {dur:.6f}",
+        "tiers? <exists>",
+        "size = 1",
+        "item []:",
+        "    item [1]:",
+        '        class = "IntervalTier"',
+        f'        name = "{tier_name}"',
+        "        xmin = 0",
+        f"        xmax = {dur:.6f}",
+        f"        intervals: size = {len(full_intervals)}",
+    ]
+    for idx, (xmin, xmax, text) in enumerate(full_intervals, start=1):
+        lines.extend(
+            [
+                f"        intervals [{idx}]:",
+                f"            xmin = {xmin:.6f}",
+                f"            xmax = {xmax:.6f}",
+                f'            text = "{text}"',
+            ]
+        )
+    return "\n".join(lines) + "\n"

@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 import librosa
 import numpy as np
+import pandas as pd
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
@@ -23,6 +24,18 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
 
+from .aplose import (
+    add_annotation,
+    compute_aplose_spectrogram,
+    crop_annotations_to_training_set,
+    delete_annotation,
+    export_aplose_csv,
+    export_aplose_raven_tsv,
+    list_campaigns,
+    load_campaign_annotations,
+    rank_active_learning_annotations,
+    update_annotation_status,
+)
 from .audio import (
     analyze_audio_segments,
     audio_to_pil_spectrogram,
@@ -37,6 +50,7 @@ from .config import (
     discover_vocal_classes,
     get_device,
     get_model_path_for_taxon,
+    get_resource_path,
 )
 from .dataset import compile_image_dataset, train_acoustic_model, train_behavior_model
 from .dolphin import (
@@ -48,18 +62,54 @@ from .dolphin import (
     time_expand_audio_b64,
 )
 from .models import AcousticPredictor, pil_to_base64
+from .pam_suite import (
+    calibrate_spl_db,
+    cluster_signature_whistles,
+    compute_diel_actogram,
+    compute_extended_soundscape_indices,
+    compute_inter_annotator_agreement,
+    detect_baleen_moans,
+    estimate_tdoa_bearing,
+    parse_aplose_csv,
+    parse_raven_selection_table,
+)
 from .praat import (
     DATA_DICTIONARY_MARKDOWN,
     analyze_omni_npz_bytes,
+    export_praat_textgrid,
     extract_praat_features,
     format_bioacoustic_report,
     omni_npz_bytes,
 )
+from .storage import list_job_history, record_job_history
 from .taxa import TAXA_PROFILES, get_taxon_profile
-from .vision import analyze_video_kinematics, list_available_vision_models
+from .triton_ltsa import (
+    compute_ltsa_from_files,
+    load_ltsa_npz_bytes,
+    ltsa_npz_bytes,
+    zoom_ltsa_window,
+)
+from .universal_ml import (
+    RAW_PHOTOS_DIR,
+    TABULAR_DATA_DIR,
+    TABULAR_MODEL_PATH,
+    VISUAL_MODEL_PATH,
+    VisualPredictor,
+    discover_visual_classes,
+    ingest_huggingface_dataset,
+    ingest_zip_dataset,
+    predict_tabular_df,
+    train_tabular_model,
+    train_visual_model,
+)
+from .vision import (
+    analyze_video_kinematics,
+    correlate_audio_and_kinematics,
+    list_available_vision_models,
+)
 
-FRONTEND_DIST = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend", "dist")
-JOBS_ROOT = os.path.join(os.path.dirname(os.path.dirname(__file__)), "runs", "api_jobs")
+FRONTEND_DIST = get_resource_path(os.path.join("frontend", "dist"))
+JOBS_ROOT = os.path.join("runs", "api_jobs")
 
 
 def _safe_slug(value: str) -> str:
@@ -75,15 +125,31 @@ class AppState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.predictors: dict[str, AcousticPredictor] = {}
+        self.visual_predictor: Optional[VisualPredictor] = None
         self.media_jobs: dict[str, dict[str, Any]] = {}
         self.forensics_jobs: dict[str, dict[str, Any]] = {}
         self.batch_jobs: dict[str, dict[str, Any]] = {}
         self.dolphin_jobs: dict[str, dict[str, Any]] = {}
+        self.ltsa_jobs: dict[str, dict[str, Any]] = {}
+        self.aplose_sessions: dict[str, dict[str, Any]] = {}
         self.vision_jobs: dict[str, dict[str, Any]] = {}
+        self.hf_jobs: dict[str, dict[str, Any]] = {}
         self.train_jobs: dict[str, dict[str, Any]] = {
             "acoustic": {"status": "idle", "history": [], "message": "Ready", "result": None},
+            "visual": {"status": "idle", "history": [], "message": "Ready", "result": None},
             "behavior": {"status": "idle", "history": [], "message": "Ready", "result": None},
         }
+
+    def get_visual_predictor(self) -> VisualPredictor:
+        with self.lock:
+            if self.visual_predictor is None:
+                self.visual_predictor = VisualPredictor()
+            return self.visual_predictor
+
+    def refresh_visual_predictor(self) -> VisualPredictor:
+        with self.lock:
+            self.visual_predictor = VisualPredictor()
+            return self.visual_predictor
 
     def get_predictor(self, taxon_id: str = "universal") -> AcousticPredictor:
         tid = get_taxon_profile(taxon_id).id
@@ -253,17 +319,32 @@ async def analyze_media(
     reduce_noise: bool = Form(True),
     fmax: Optional[int] = Form(None),
     cmap: str = Form("gray"),
+    image_mode: str = Form("auto"),
 ) -> dict[str, Any]:
     pred = state.get_predictor(taxon_id)
     filename = file.filename or "upload"
     ext = os.path.splitext(filename)[1].lower()
     raw_bytes = await file.read()
 
-    if ext in (".jpg", ".jpeg", ".png"):
+    if ext in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
         try:
             img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid image file: {exc}")
+
+        if image_mode == "visual" or (
+            image_mode == "auto" and not pred.is_trained and not pred.pool and bool(discover_visual_classes())
+        ):
+            vpred = state.get_visual_predictor()
+            vres = vpred.predict_pil(img)
+            return {
+                "kind": "image",
+                "taxon": "visual_photo",
+                "filename": filename,
+                "image_b64": pil_to_base64(img),
+                "analysis": vres,
+                "pca": {"points": [], "explained_variance": [0, 0, 0]},
+            }
 
         result = pred.predict_pil(img)
         pca = pred.compute_pca_galaxy(target_features=result["features"], label="TARGET IMAGE")
@@ -395,6 +476,21 @@ def download_media_csv(job_id: str) -> Response:
     )
 
 
+@app.get("/api/media/jobs/{job_id}/textgrid")
+def download_media_textgrid(job_id: str) -> Response:
+    job = state.media_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job expired or not found.")
+    segs = job["segments"]
+    dur = max([float(s.get("end_sec", 0.0)) for s in segs], default=1.0)
+    tg = export_praat_textgrid(segs, total_duration=dur, tier_name="segments")
+    return Response(
+        content=tg,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="bioacoustics_{job_id}.TextGrid"'},
+    )
+
+
 @app.get("/api/media/jobs/{job_id}/zip")
 def download_media_zip(job_id: str) -> Response:
     job = state.media_jobs.get(job_id)
@@ -420,6 +516,9 @@ async def analyze_forensics(
     taxon_id: str = Form("universal"),
     fmax: Optional[int] = Form(None),
     cmap: str = Form("gray"),
+    calibrate_spl: bool = Form(False),
+    sensitivity_dbv: float = Form(-165.0),
+    preamp_gain_db: float = Form(0.0),
 ) -> dict[str, Any]:
     profile = get_taxon_profile(taxon_id)
     filename = file.filename or "audio.wav"
@@ -470,17 +569,32 @@ async def analyze_forensics(
         taxon_id=profile.id,
     )
     npz_payload = omni_npz_bytes(praat_res["raw_arrays"])
+    cal_spl = (
+        calibrate_spl_db(y, int(sr), sensitivity_dbv=sensitivity_dbv, preamp_gain_db=preamp_gain_db)
+        if calibrate_spl
+        else None
+    )
+    dur = round(float(len(y) / max(1, int(sr))), 3)
     state.forensics_jobs[job_id] = {
         "filename": os.path.splitext(filename)[0],
         "npz_bytes": npz_payload,
         "report": report,
+        "duration_sec": dur,
+        "summary": praat_res["summary"],
     }
+    record_job_history(
+        job_id,
+        "forensics",
+        filename,
+        {"taxon": profile.id, "hnr_class": praat_res["summary"]["hnr_classification"]},
+    )
 
     return {
         "kind": "audio",
         "taxon": profile.id,
         "job_id": job_id,
         "filename": filename,
+        "calibrated_spl": cal_spl,
         "praat": {
             "spectrogram_shape": praat_res["spectrogram_shape"],
             "summary": praat_res["summary"],
@@ -489,6 +603,26 @@ async def analyze_forensics(
         "report": report,
         **result,
     }
+
+
+@app.get("/api/forensics/jobs/{job_id}/textgrid")
+def download_forensics_textgrid(job_id: str) -> Response:
+    job = state.forensics_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Forensics job expired or not found.")
+    dur = float(job.get("duration_sec", 1.0))
+    label = job.get("summary", {}).get("hnr_classification", "vocalization")
+    tg = export_praat_textgrid(
+        [{"start_time": 0.0, "end_time": dur, "label": label}],
+        total_duration=dur,
+        tier_name="praat_forensics",
+    )
+    base = job["filename"]
+    return Response(
+        content=tg,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{base}.TextGrid"'},
+    )
 
 
 @app.get("/api/forensics/jobs/{job_id}/npz")
@@ -633,6 +767,16 @@ async def analyze_batch(
         "report_txt": "\n\n".join(reports),
     }
 
+    actogram = compute_diel_actogram(
+        [{"filename": r["file"], "value": 1.0} for r in results]
+    )
+    record_job_history(
+        batch_id,
+        "batch",
+        f"{len(results)} file(s) ({pred.taxon_id})",
+        {"total_processed": len(results), "taxon": pred.taxon_id},
+    )
+
     return {
         "batch_id": batch_id,
         "taxon": pred.taxon_id,
@@ -642,6 +786,7 @@ async def analyze_batch(
         "prediction_distribution": pred_dist,
         "match_distribution": match_dist,
         "hnr_distribution": hnr_dist,
+        "actogram": actogram,
         "model_trained": pred.is_trained,
     }
 
@@ -694,8 +839,16 @@ async def analyze_dolphin_audio(
     whistle_fmax_hz: float = Form(30000.0),
     snr_percentile: float = Form(82.0),
     time_expansion: float = Form(0.2),
+    calibrate_spl: bool = Form(False),
+    sensitivity_dbv: float = Form(-165.0),
+    preamp_gain_db: float = Form(0.0),
+    detect_baleen: bool = Form(False),
+    baleen_fmin_hz: float = Form(15.0),
+    baleen_fmax_hz: float = Form(600.0),
+    cluster_whistles: bool = Form(True),
+    mic_spacing_m: float = Form(0.5),
 ) -> dict[str, Any]:
-    """Run specialized cetacean DSP: TKEO click/ICI detector, whistle contour tracker, soundscape indices & Raven export."""
+    """Run specialized cetacean DSP: TKEO click/ICI detector, whistle contour tracker, DTW clusters, TDOA, baleen moans, soundscape indices & exports."""
     filename = file.filename or "hydrophone.wav"
     ext = os.path.splitext(filename)[1].lower()
     raw_bytes = await file.read()
@@ -704,14 +857,14 @@ async def analyze_dolphin_audio(
         raw_bytes = extract_audio_from_video_bytes(raw_bytes, suffix=ext)
 
     try:
-        y, sr = librosa.load(io.BytesIO(raw_bytes), sr=None)
+        y_raw, sr = librosa.load(io.BytesIO(raw_bytes), sr=None, mono=False)
     except Exception:
         os.makedirs(JOBS_ROOT, exist_ok=True)
         tmp_path = os.path.join(JOBS_ROOT, f"dolphin_{uuid.uuid4().hex}{ext or '.wav'}")
         try:
             with open(tmp_path, "wb") as f:
                 f.write(raw_bytes)
-            y, sr = librosa.load(tmp_path, sr=None)
+            y_raw, sr = librosa.load(tmp_path, sr=None, mono=False)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Failed to decode hydrophone audio: {exc}")
         finally:
@@ -719,6 +872,9 @@ async def analyze_dolphin_audio(
                 os.remove(tmp_path)
 
     sr_int = int(sr)
+    y_arr = np.asarray(y_raw, dtype=np.float32)
+    y = np.mean(y_arr, axis=0) if y_arr.ndim > 1 else y_arr
+
     clicks_res = detect_dolphin_clicks(
         y=y,
         sr=sr_int,
@@ -734,7 +890,27 @@ async def analyze_dolphin_audio(
         fmax_hz=whistle_fmax_hz,
         snr_percentile=snr_percentile,
     )
-    soundscape = compute_soundscape_indices(y=y, sr=sr_int)
+    whistle_clusters = (
+        cluster_signature_whistles(whistle_res["whistles"])
+        if cluster_whistles and whistle_res["whistles"]
+        else {"num_clusters": 0, "whistles": whistle_res["whistles"], "clusters": []}
+    )
+    whistle_res["whistles"] = whistle_clusters["whistles"]
+    whistle_res["clusters"] = whistle_clusters["clusters"]
+    whistle_res["num_clusters"] = whistle_clusters["num_clusters"]
+
+    baleen_res = (
+        detect_baleen_moans(y, sr_int, fmin_hz=baleen_fmin_hz, fmax_hz=baleen_fmax_hz)
+        if detect_baleen
+        else None
+    )
+    cal_spl = (
+        calibrate_spl_db(y, sr_int, sensitivity_dbv=sensitivity_dbv, preamp_gain_db=preamp_gain_db)
+        if calibrate_spl
+        else None
+    )
+    tdoa_res = estimate_tdoa_bearing(y_raw, sr_int, mic_spacing_m=mic_spacing_m)
+    soundscape = compute_extended_soundscape_indices(y=y, sr=sr_int)
     raven_tsv = build_raven_selection_table(
         clicks=clicks_res["clicks"],
         whistles=whistle_res["whistles"],
@@ -743,25 +919,46 @@ async def analyze_dolphin_audio(
     )
     audible_b64 = time_expand_audio_b64(y, sr_int, slowdown_factor=time_expansion)
     native_b64 = time_expand_audio_b64(y, sr_int, slowdown_factor=1.0)
+    dur_sec = round(float(len(y) / max(1, sr_int)), 3)
 
     job_id = uuid.uuid4().hex[:12]
     if len(state.dolphin_jobs) > 15:
         state.dolphin_jobs.pop(next(iter(state.dolphin_jobs)), None)
     state.dolphin_jobs[job_id] = {
         "filename": os.path.splitext(filename)[0],
+        "full_filename": filename,
         "raven_tsv": raven_tsv,
         "clicks": clicks_res["clicks"],
         "whistles": whistle_res["whistles"],
+        "moans": baleen_res["moans"] if baleen_res else [],
+        "click_highpass_hz": click_highpass_hz,
+        "nyquist_hz": sr_int // 2,
+        "duration_sec": dur_sec,
+        "y": y,
+        "sr": sr_int,
     }
+    record_job_history(
+        job_id,
+        "dolphin",
+        filename,
+        {
+            "clicks": clicks_res["click_count"],
+            "buzzes": clicks_res["buzz_count"],
+            "whistles": whistle_res["whistle_count"],
+        },
+    )
 
     return {
         "job_id": job_id,
         "filename": filename,
-        "duration_sec": round(float(len(y) / max(1, sr_int)), 3),
+        "duration_sec": dur_sec,
         "sample_rate": sr_int,
         "nyquist_hz": sr_int // 2,
         "clicks_analysis": clicks_res,
         "whistles_analysis": whistle_res,
+        "baleen_analysis": baleen_res,
+        "calibrated_spl": cal_spl,
+        "tdoa": tdoa_res,
         "soundscape": soundscape,
         "native_audio_b64": native_b64,
         "expanded_audio_b64": audible_b64,
@@ -818,6 +1015,917 @@ def download_dolphin_whistles_csv(job_id: str) -> Response:
     )
 
 
+@app.get("/api/dolphin/jobs/{job_id}/textgrid")
+def download_dolphin_textgrid(job_id: str) -> Response:
+    job = state.dolphin_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Dolphin job not found.")
+    intervals = [
+        {
+            "start_time": w["start_sec"],
+            "end_time": w["end_sec"],
+            "label": f"Whistle:{w['sweep_shape']}",
+        }
+        for w in job.get("whistles", [])
+    ]
+    if not intervals:
+        intervals = [
+            {
+                "start_time": max(0.0, c["time_sec"] - 0.002),
+                "end_time": c["time_sec"] + 0.002,
+                "label": c["type"],
+            }
+            for c in job.get("clicks", [])[:200]
+        ]
+    tg = export_praat_textgrid(
+        intervals,
+        total_duration=float(job.get("duration_sec", 1.0)),
+        tier_name="cetacean_detections",
+    )
+    base = job["filename"]
+    return Response(
+        content=tg,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{base}.TextGrid"'},
+    )
+
+
+def _decode_audio_upload(raw_bytes: bytes, filename: str, prefix: str = "audio") -> tuple[np.ndarray, int]:
+    """Decode uploaded audio (or extract audio from video) preserving native sample rate."""
+    ext = os.path.splitext(filename)[1].lower()
+    data = raw_bytes
+    if ext in (".mp4", ".mov", ".avi", ".mkv", ".webm"):
+        data = extract_audio_from_video_bytes(raw_bytes, suffix=ext)
+    try:
+        y, sr = librosa.load(io.BytesIO(data), sr=None)
+        return y, int(sr)
+    except Exception:
+        os.makedirs(JOBS_ROOT, exist_ok=True)
+        tmp_path = os.path.join(JOBS_ROOT, f"{prefix}_{uuid.uuid4().hex}{ext or '.wav'}")
+        try:
+            with open(tmp_path, "wb") as f:
+                f.write(data)
+            y, sr = librosa.load(tmp_path, sr=None)
+            return y, int(sr)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to decode audio: {exc}")
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Triton LTSA & Soundscape Remora Endpoints
+# ---------------------------------------------------------------------------
+
+
+@app.post("/api/ltsa/build")
+async def build_ltsa(
+    time_bin_sec: float = Form(5.0),
+    freq_bin_hz: float = Form(200.0),
+    max_freq_hz: Optional[float] = Form(None),
+    calibration_offset_db: float = Form(0.0),
+    folder_path: Optional[str] = Form(None),
+    recursive: bool = Form(False),
+    files: Optional[list[UploadFile]] = File(None),
+) -> dict[str, Any]:
+    """Build a MATLAB-free Triton LTSA, percentile curves, and band SPL series from files or a folder."""
+    job_id = uuid.uuid4().hex[:12]
+    temp_dir: Optional[str] = None
+    file_paths: list[str] = []
+
+    if files:
+        temp_dir = os.path.join(JOBS_ROOT, f"ltsa_{job_id}")
+        os.makedirs(temp_dir, exist_ok=True)
+        for idx, uf in enumerate(files):
+            fname = os.path.basename(uf.filename or f"recording_{idx:03d}.wav")
+            out_path = os.path.join(temp_dir, f"{idx:03d}_{fname}")
+            with open(out_path, "wb") as f:
+                f.write(await uf.read())
+            file_paths.append(out_path)
+    elif folder_path:
+        if not os.path.isdir(folder_path):
+            raise HTTPException(status_code=400, detail=f"Directory not found: {folder_path}")
+        exts = (".wav", ".flac", ".ogg")
+        if recursive:
+            for root, _, fnames in os.walk(folder_path):
+                for fname in sorted(fnames):
+                    if fname.lower().endswith(exts):
+                        file_paths.append(os.path.join(root, fname))
+        else:
+            for fname in sorted(os.listdir(folder_path)):
+                if fname.lower().endswith(exts):
+                    file_paths.append(os.path.join(folder_path, fname))
+        if not file_paths:
+            raise HTTPException(status_code=404, detail="No .wav/.flac/.ogg files found in folder.")
+    else:
+        raise HTTPException(status_code=400, detail="Provide uploaded audio files or a folder_path.")
+
+    try:
+        res = compute_ltsa_from_files(
+            file_paths=file_paths,
+            time_bin_sec=time_bin_sec,
+            freq_bin_hz=freq_bin_hz,
+            max_freq_hz=max_freq_hz,
+            calibration_offset_db=calibration_offset_db,
+        )
+    except Exception as exc:
+        if temp_dir and os.path.isdir(temp_dir):
+            shutil.rmtree(temp_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail=f"Failed to compute LTSA: {exc}")
+
+    npz_bytes = ltsa_npz_bytes(res)
+    if len(state.ltsa_jobs) >= 10:
+        old_id = next(iter(state.ltsa_jobs))
+        old_job = state.ltsa_jobs.pop(old_id, None)
+        if old_job and old_job.get("temp_dir") and os.path.isdir(old_job["temp_dir"]):
+            shutil.rmtree(old_job["temp_dir"], ignore_errors=True)
+
+    state.ltsa_jobs[job_id] = {
+        "file_map": res["file_map"],
+        "npz_bytes": npz_bytes,
+        "temp_dir": temp_dir,
+    }
+    unique_names = sorted({m["filename"] for m in res["file_map"]})
+    actogram = compute_diel_actogram([{"filename": fn, "value": 1.0} for fn in unique_names])
+    record_job_history(
+        job_id,
+        "ltsa",
+        f"LTSA ({res['num_files']} files, {res['total_duration_sec']}s)",
+        {"num_files": res["num_files"], "duration_sec": res["total_duration_sec"]},
+    )
+
+    return {
+        "job_id": job_id,
+        **{k: v for k, v in res.items() if k != "file_map"},
+        "actogram": actogram,
+        "file_segments": [
+            {
+                "filename": m["filename"],
+                "global_start": m["global_start"],
+                "global_end": m["global_end"],
+            }
+            for m in res["file_map"]
+        ],
+    }
+
+
+@app.post("/api/ltsa/load-npz")
+async def load_existing_ltsa_npz(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Load an existing .ltsa.npz archive (e.g. from build_ltsa.py) into the interactive LTSA viewer."""
+    raw_bytes = await file.read()
+    try:
+        res = load_ltsa_npz_bytes(raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid .ltsa.npz file: {exc}")
+
+    job_id = uuid.uuid4().hex[:12]
+    state.ltsa_jobs[job_id] = {
+        "file_map": [],
+        "npz_bytes": raw_bytes,
+        "temp_dir": None,
+    }
+    return {
+        "job_id": job_id,
+        "from_npz": True,
+        "filename": file.filename or "deployment.ltsa.npz",
+        **{k: v for k, v in res.items() if k != "file_map"},
+        "file_segments": [],
+    }
+
+
+@app.post("/api/ltsa/jobs/{job_id}/slice-wav")
+def download_ltsa_slice_wav(job_id: str, req: LtsaZoomRequest) -> Response:
+    """Extract raw WAV bytes for a zoomed LTSA slice so it can be sent to Dolphin Lab or APLOSE."""
+    job = state.ltsa_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="LTSA job not found or expired.")
+    if not job.get("file_map"):
+        raise HTTPException(status_code=400, detail="Zoom-to-raw requires underlying audio files (not standalone .ltsa.npz).")
+    try:
+        zoomed = zoom_ltsa_window(
+            file_map=job["file_map"],
+            start_sec=req.start_sec,
+            end_sec=req.end_sec,
+            n_fft=req.n_fft,
+            max_freq_hz=req.max_freq_hz,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    b64_part = zoomed["audio_b64"].split(",", 1)[1]
+    wav_raw = base64.b64decode(b64_part)
+    return Response(
+        content=wav_raw,
+        media_type="audio/wav",
+        headers={
+            "Content-Disposition": f'attachment; filename="ltsa_slice_{zoomed["start_sec"]}_{zoomed["end_sec"]}s.wav"'
+        },
+    )
+
+
+class LtsaZoomRequest(BaseModel):
+    start_sec: float
+    end_sec: float
+    n_fft: int = 2048
+    max_freq_hz: Optional[float] = None
+
+
+@app.post("/api/ltsa/jobs/{job_id}/zoom")
+def zoom_ltsa_job(job_id: str, req: LtsaZoomRequest) -> dict[str, Any]:
+    job = state.ltsa_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="LTSA job not found or expired.")
+    try:
+        return zoom_ltsa_window(
+            file_map=job["file_map"],
+            start_sec=req.start_sec,
+            end_sec=req.end_sec,
+            n_fft=req.n_fft,
+            max_freq_hz=req.max_freq_hz,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/ltsa/jobs/{job_id}/npz")
+def download_ltsa_npz(job_id: str) -> Response:
+    job = state.ltsa_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="LTSA job not found or expired.")
+    return Response(
+        content=job["npz_bytes"],
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="deployment_{job_id}.ltsa.npz"'},
+    )
+
+
+# ---------------------------------------------------------------------------
+# OSmOSE APLOSE Annotation, Verification & Dataset Export Endpoints
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/aplose/campaigns")
+def get_aplose_campaigns() -> dict[str, Any]:
+    return {"campaigns": list_campaigns()}
+
+
+@app.get("/api/aplose/campaigns/{campaign}/annotations")
+def get_aplose_annotations(
+    campaign: str, filename: Optional[str] = Query(None)
+) -> dict[str, Any]:
+    items = load_campaign_annotations(campaign)
+    if filename:
+        items = [a for a in items if a.get("filename") == filename]
+    return {"campaign": campaign, "annotations": items}
+
+
+@app.post("/api/aplose/spectrogram")
+async def aplose_spectrogram(
+    file: UploadFile = File(...),
+    n_fft: int = Form(2048),
+    overlap: float = Form(0.75),
+    fmin_hz: float = Form(0.0),
+    fmax_hz: Optional[float] = Form(None),
+) -> dict[str, Any]:
+    filename = os.path.basename(file.filename or "hydrophone.wav")
+    raw_bytes = await file.read()
+    y, sr = _decode_audio_upload(raw_bytes, filename, prefix="aplose")
+    spec_res = compute_aplose_spectrogram(
+        y=y,
+        sr=sr,
+        n_fft=n_fft,
+        overlap=overlap,
+        fmin_hz=fmin_hz,
+        fmax_hz=fmax_hz,
+    )
+    session_id = uuid.uuid4().hex[:12]
+    if len(state.aplose_sessions) >= 10:
+        state.aplose_sessions.pop(next(iter(state.aplose_sessions)), None)
+    state.aplose_sessions[session_id] = {
+        "y": y,
+        "sr": sr,
+        "filename": filename,
+    }
+    return {"session_id": session_id, "filename": filename, **spec_res}
+
+
+class AploseAnnotationCreate(BaseModel):
+    dataset: str = "hydrophone_survey"
+    filename: str
+    start_time: float
+    end_time: float
+    min_freq: float
+    max_freq: float
+    label: str
+    annotation_type: str = "strong"
+    annotator: str = "researcher"
+    phase: str = "annotation"
+    confidence: int = 5
+    status: str = "pending"
+    comment: str = ""
+
+
+@app.post("/api/aplose/campaigns/{campaign}/annotations")
+def create_aplose_annotation(campaign: str, req: AploseAnnotationCreate) -> dict[str, Any]:
+    if not req.label.strip():
+        raise HTTPException(status_code=400, detail="Annotation label cannot be empty.")
+    entry = add_annotation(
+        campaign=campaign,
+        dataset=req.dataset,
+        filename=req.filename,
+        start_time=req.start_time,
+        end_time=req.end_time,
+        min_freq=req.min_freq,
+        max_freq=req.max_freq,
+        label=req.label,
+        annotation_type=req.annotation_type,
+        annotator=req.annotator,
+        phase=req.phase,
+        confidence=req.confidence,
+        status=req.status,
+        comment=req.comment,
+    )
+    return {"annotation": entry}
+
+
+class AploseAnnotationUpdate(BaseModel):
+    status: Optional[str] = None
+    label: Optional[str] = None
+    phase: Optional[str] = None
+    confidence: Optional[int] = None
+    comment: Optional[str] = None
+
+
+@app.patch("/api/aplose/campaigns/{campaign}/annotations/{ann_id}")
+def patch_aplose_annotation(
+    campaign: str, ann_id: str, req: AploseAnnotationUpdate
+) -> dict[str, Any]:
+    try:
+        updated = update_annotation_status(
+            campaign=campaign,
+            ann_id=ann_id,
+            status=req.status,
+            label=req.label,
+            phase=req.phase,
+            confidence=req.confidence,
+            comment=req.comment,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return {"annotation": updated}
+
+
+@app.delete("/api/aplose/campaigns/{campaign}/annotations/{ann_id}")
+def remove_aplose_annotation(campaign: str, ann_id: str) -> dict[str, Any]:
+    ok = delete_annotation(campaign=campaign, ann_id=ann_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Annotation '{ann_id}' not found.")
+    return {"deleted": True, "id": ann_id}
+
+
+@app.get("/api/aplose/campaigns/{campaign}/export/csv")
+def export_aplose_campaign_csv(campaign: str) -> Response:
+    anns = load_campaign_annotations(campaign)
+    return Response(
+        content=export_aplose_csv(anns),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{campaign}_aplose.csv"'},
+    )
+
+
+@app.get("/api/aplose/campaigns/{campaign}/export/raven")
+def export_aplose_campaign_raven(campaign: str) -> Response:
+    anns = load_campaign_annotations(campaign)
+    return Response(
+        content=export_aplose_raven_tsv(anns),
+        media_type="text/tab-separated-values; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{campaign}_raven.txt"'},
+    )
+
+
+@app.post("/api/aplose/campaigns/{campaign}/crop-to-training")
+async def crop_aplose_to_training(
+    campaign: str,
+    session_id: Optional[str] = Form(None),
+    taxon_id: str = Form("universal"),
+    include_statuses: str = Form("accepted,pending"),
+    filename: Optional[str] = Form(None),
+    file: Optional[UploadFile] = File(None),
+) -> dict[str, Any]:
+    if file is not None:
+        target_name = os.path.basename(file.filename or filename or "hydrophone.wav")
+        y, sr = _decode_audio_upload(await file.read(), target_name, prefix="aplose_crop")
+    elif session_id and session_id in state.aplose_sessions:
+        sess = state.aplose_sessions[session_id]
+        y, sr = sess["y"], sess["sr"]
+        target_name = filename or sess["filename"]
+    else:
+        raise HTTPException(
+            status_code=400, detail="Provide a valid session_id or upload an audio file."
+        )
+
+    anns = load_campaign_annotations(campaign)
+    if target_name:
+        anns = [a for a in anns if a.get("filename") == target_name]
+
+    statuses = tuple(s.strip() for s in include_statuses.split(",") if s.strip()) or (
+        "accepted",
+        "pending",
+    )
+    res = crop_annotations_to_training_set(
+        y=y,
+        sr=sr,
+        annotations=anns,
+        taxon_id=taxon_id,
+        include_statuses=statuses,
+    )
+    pred = state.refresh_predictors(taxon_id)
+    return {
+        **res,
+        "baseline_total": sum(len(v) for v in pred.pool.values()),
+    }
+
+
+class AploseImportDetectionsRequest(BaseModel):
+    source_kind: str  # "dolphin" or "media"
+    job_id: str
+    dataset: str = "auto_detections"
+    annotator: str = "ai_detector"
+
+
+@app.post("/api/aplose/campaigns/{campaign}/import-detections")
+def import_detections_to_aplose(
+    campaign: str, req: AploseImportDetectionsRequest
+) -> dict[str, Any]:
+    """Import automated detections from Dolphin Lab or Slicer into an APLOSE campaign as pending boxes."""
+    imported: list[dict[str, Any]] = []
+    if req.source_kind == "dolphin":
+        job = state.dolphin_jobs.get(req.job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Dolphin job not found.")
+        fname = job.get("full_filename") or f"{job['filename']}.wav"
+        for w in job.get("whistles", []):
+            imported.append(
+                add_annotation(
+                    campaign=campaign,
+                    dataset=req.dataset,
+                    filename=fname,
+                    start_time=w["start_sec"],
+                    end_time=w["end_sec"],
+                    min_freq=w["min_freq_hz"],
+                    max_freq=w["max_freq_hz"],
+                    label=f"whistle_{w['sweep_shape'].lower().replace(' ', '_').replace('(', '').replace(')', '')}",
+                    annotator=req.annotator,
+                    phase="verification",
+                    status="pending",
+                    comment=f"Imported whistle #{w['id']}",
+                )
+            )
+        hp = float(job.get("click_highpass_hz", 5000.0))
+        nyq = float(job.get("nyquist_hz", 24000.0))
+        for c in job.get("clicks", [])[:150]:
+            t0 = max(0.0, float(c["time_sec"]) - 0.005)
+            t1 = float(c["time_sec"]) + 0.005
+            imported.append(
+                add_annotation(
+                    campaign=campaign,
+                    dataset=req.dataset,
+                    filename=fname,
+                    start_time=t0,
+                    end_time=t1,
+                    min_freq=min(hp, nyq * 0.5),
+                    max_freq=nyq,
+                    label=c["type"],
+                    annotator=req.annotator,
+                    phase="verification",
+                    status="pending",
+                    comment=f"Click {c['peak_freq_khz']} kHz",
+                )
+            )
+    elif req.source_kind == "media":
+        job = state.media_jobs.get(req.job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Slicer job not found.")
+        fname = job.get("filename", "recording.wav")
+        for seg in job.get("segments", []):
+            imported.append(
+                add_annotation(
+                    campaign=campaign,
+                    dataset=req.dataset,
+                    filename=fname,
+                    start_time=seg["start_sec"],
+                    end_time=seg["end_sec"],
+                    min_freq=0.0,
+                    max_freq=float(seg.get("sample_rate", 44100)) / 2.0,
+                    label=seg.get("pred_label", "call"),
+                    annotator=req.annotator,
+                    phase="verification",
+                    status="pending",
+                    comment=f"Slicer conf {seg.get('pred_conf', 0)}%",
+                )
+            )
+    else:
+        raise HTTPException(status_code=400, detail="source_kind must be 'dolphin' or 'media'.")
+
+    return {"imported_count": len(imported), "campaign": campaign}
+
+
+@app.post("/api/aplose/campaigns/{campaign}/import-table")
+async def import_table_to_aplose(
+    campaign: str,
+    file: UploadFile = File(...),
+    default_filename: str = Form("recording.wav"),
+) -> dict[str, Any]:
+    """Import a Cornell Raven Pro .txt/.tsv selection table or APLOSE .csv into a campaign."""
+    raw = (await file.read()).decode("utf-8", errors="replace")
+    fname = (file.filename or "").lower()
+    if fname.endswith(".csv"):
+        rows = parse_aplose_csv(raw, campaign=campaign)
+    else:
+        rows = parse_raven_selection_table(raw, default_filename=default_filename, campaign=campaign)
+    created = [
+        add_annotation(
+            campaign=campaign,
+            dataset=r["dataset"],
+            filename=r["filename"],
+            start_time=r["start_time"],
+            end_time=r["end_time"],
+            min_freq=r["min_freq"],
+            max_freq=r["max_freq"],
+            label=r["label"],
+            annotation_type=r["annotation_type"],
+            annotator=r["annotator"],
+            phase=r["phase"],
+            confidence=r["confidence"],
+            status=r["status"],
+            comment=r["comment"],
+        )
+        for r in rows
+    ]
+    return {"imported_count": len(created), "campaign": campaign}
+
+
+@app.get("/api/aplose/campaigns/{campaign}/agreement")
+def get_aplose_agreement(campaign: str) -> dict[str, Any]:
+    anns = load_campaign_annotations(campaign)
+    return compute_inter_annotator_agreement(anns)
+
+
+@app.get("/api/aplose/campaigns/{campaign}/export/textgrid")
+def export_aplose_textgrid(
+    campaign: str, filename: Optional[str] = Query(None)
+) -> Response:
+    anns = load_campaign_annotations(campaign)
+    if filename:
+        anns = [a for a in anns if a.get("filename") == filename]
+    dur = max([float(a.get("end_time", 0.0)) for a in anns], default=1.0)
+    tg = export_praat_textgrid(anns, total_duration=dur, tier_name=campaign)
+    return Response(
+        content=tg,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{campaign}.TextGrid"'},
+    )
+
+
+@app.post("/api/aplose/campaigns/{campaign}/active-learning")
+def aplose_active_learning_rank(
+    campaign: str,
+    session_id: str = Form(...),
+    taxon_id: str = Form("universal"),
+    filename: Optional[str] = Form(None),
+) -> dict[str, Any]:
+    sess = state.aplose_sessions.get(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="APLOSE spectrogram session not found.")
+    anns = load_campaign_annotations(campaign)
+    target_name = filename or sess["filename"]
+    anns = [a for a in anns if a.get("filename") == target_name]
+    pred = state.get_predictor(taxon_id)
+    ranked = rank_active_learning_annotations(
+        predictor=pred, y=sess["y"], sr=sess["sr"], annotations=anns, taxon_id=taxon_id
+    )
+    return {"campaign": campaign, "annotations": ranked}
+
+
+# ---------------------------------------------------------------------------
+# Unified PAM Endpoints: Baleen Detector, Stereo TDOA, Actograms & History
+# ---------------------------------------------------------------------------
+
+
+@app.post("/api/pam/baleen")
+async def analyze_baleen_audio(
+    file: UploadFile = File(...),
+    fmin_hz: float = Form(15.0),
+    fmax_hz: float = Form(600.0),
+    min_dur_ms: float = Form(250.0),
+    snr_db: float = Form(6.0),
+) -> dict[str, Any]:
+    filename = file.filename or "baleen.wav"
+    y, sr = _decode_audio_upload(await file.read(), filename, prefix="baleen")
+    res = detect_baleen_moans(y, sr, fmin_hz=fmin_hz, fmax_hz=fmax_hz, min_dur_ms=min_dur_ms, snr_db=snr_db)
+    return {"filename": filename, "sample_rate": sr, **res}
+
+
+@app.post("/api/pam/tdoa")
+async def analyze_tdoa(
+    file: UploadFile = File(...),
+    mic_spacing_m: float = Form(0.5),
+    speed_of_sound_mps: float = Form(1500.0),
+) -> dict[str, Any]:
+    filename = file.filename or "array.wav"
+    raw_bytes = await file.read()
+    try:
+        y_raw, sr = librosa.load(io.BytesIO(raw_bytes), sr=None, mono=False)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to decode multi-channel audio: {exc}")
+    res = estimate_tdoa_bearing(y_raw, int(sr), mic_spacing_m=mic_spacing_m, speed_of_sound_mps=speed_of_sound_mps)
+    return {"filename": filename, "sample_rate": int(sr), **res}
+
+
+class ActogramRequest(BaseModel):
+    records: list[dict[str, Any]]
+
+
+@app.post("/api/pam/actogram")
+def build_pam_actogram(req: ActogramRequest) -> dict[str, Any]:
+    return compute_diel_actogram(req.records)
+
+
+@app.get("/api/history")
+def get_suite_history(limit: int = Query(25)) -> dict[str, Any]:
+    return {"history": list_job_history(limit=limit)}
+
+
+# ---------------------------------------------------------------------------
+# Universal ML: Visual Photo ID, HuggingFace Ingest, ZIP Bulk & Tabular ML
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/ml/status")
+def get_universal_ml_status() -> dict[str, Any]:
+    vpred = state.get_visual_predictor()
+    csv_files = (
+        sorted(f for f in os.listdir(TABULAR_DATA_DIR) if f.lower().endswith(".csv"))
+        if os.path.isdir(TABULAR_DATA_DIR)
+        else []
+    )
+    return {
+        "visual": {
+            "classes": discover_visual_classes(),
+            "ready": vpred.is_trained,
+            "pool_total": sum(len(v) for v in vpred.pool.values()),
+            "model_path": VISUAL_MODEL_PATH,
+        },
+        "tabular": {
+            "ready": os.path.exists(TABULAR_MODEL_PATH),
+            "model_path": TABULAR_MODEL_PATH,
+            "csv_files": csv_files,
+        },
+        "hf_jobs": list(state.hf_jobs.values())[-5:],
+    }
+
+
+@app.post("/api/ml/visual/upload")
+async def upload_visual_photos(
+    photo_class: str = Form(...),
+    files: list[UploadFile] = File(...),
+) -> dict[str, Any]:
+    cls_name = _safe_slug(photo_class)
+    out_dir = os.path.join(RAW_PHOTOS_DIR, cls_name)
+    os.makedirs(out_dir, exist_ok=True)
+    saved = 0
+    for uf in files:
+        fname = os.path.basename(uf.filename or f"photo_{saved}.png")
+        ext = os.path.splitext(fname)[1].lower()
+        if ext not in (".png", ".jpg", ".jpeg", ".webp", ".bmp"):
+            continue
+        with open(os.path.join(out_dir, fname), "wb") as f:
+            f.write(await uf.read())
+        saved += 1
+    if saved == 0:
+        raise HTTPException(status_code=400, detail="No valid image files (.png/.jpg/.webp/.bmp) uploaded.")
+    vpred = state.refresh_visual_predictor()
+    return {
+        "saved": saved,
+        "class": cls_name,
+        "classes": discover_visual_classes(),
+        "pool_total": sum(len(v) for v in vpred.pool.values()),
+    }
+
+
+class TrainVisualRequest(BaseModel):
+    epochs: int = 8
+    lr: float = 0.0005
+    val_ratio: float = 0.2
+
+
+@app.post("/api/ml/visual/train")
+def start_visual_training(req: TrainVisualRequest) -> dict[str, Any]:
+    job = state.train_jobs["visual"]
+    if job["status"] == "running":
+        return {"status": "running", "message": "Visual Photo classifier training already running."}
+
+    job["status"] = "running"
+    job["history"] = []
+    job["result"] = None
+    job["message"] = "Compiling photo classes..."
+
+    def _worker() -> None:
+        try:
+            def _cb(metrics: dict[str, Any]) -> None:
+                job["history"].append(metrics)
+                job["message"] = f"Visual Epoch {metrics['epoch']}/{metrics['total_epochs']}"
+
+            res = train_visual_model(
+                epochs=req.epochs,
+                lr=req.lr,
+                val_ratio=req.val_ratio,
+                progress_cb=_cb,
+            )
+            state.refresh_visual_predictor()
+            job["status"] = "completed"
+            job["result"] = res
+            job["message"] = f"Visual Photo ResNet-18 trained ({len(res['classes'])} classes)."
+        except Exception as exc:
+            job["status"] = "failed"
+            job["message"] = f"Visual training failed: {exc}"
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"status": "running", "message": "Started Visual Photo ResNet-18 training."}
+
+
+@app.post("/api/ml/visual/predict")
+async def predict_visual_photo(file: UploadFile = File(...)) -> dict[str, Any]:
+    raw = await file.read()
+    try:
+        img = Image.open(io.BytesIO(raw)).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid image: {exc}")
+    vpred = state.get_visual_predictor()
+    res = vpred.predict_pil(img)
+    return {
+        "filename": file.filename or "photo.png",
+        "image_b64": pil_to_base64(img),
+        "analysis": res,
+    }
+
+
+class HuggingFaceIngestRequest(BaseModel):
+    dataset_id: str
+    config_name: Optional[str] = None
+    split: str = "train"
+    label_col: str = ""
+    taxon_id: str = "universal"
+    max_samples: int = 80
+    target_modality: str = "auto"
+    auto_train: bool = False
+
+
+@app.post("/api/ml/huggingface/ingest")
+def start_huggingface_ingest(req: HuggingFaceIngestRequest) -> dict[str, Any]:
+    if not req.dataset_id.strip():
+        raise HTTPException(status_code=400, detail="Provide a HuggingFace dataset ID.")
+
+    job_id = uuid.uuid4().hex[:10]
+    state.hf_jobs[job_id] = {
+        "job_id": job_id,
+        "dataset_id": req.dataset_id.strip(),
+        "status": "running",
+        "message": f"Streaming '{req.dataset_id.strip()}' from HuggingFace...",
+        "result": None,
+        "error": None,
+    }
+
+    def _worker() -> None:
+        try:
+            res = ingest_huggingface_dataset(
+                dataset_id=req.dataset_id,
+                config_name=req.config_name,
+                split=req.split,
+                label_col=req.label_col,
+                taxon_id=req.taxon_id,
+                max_samples=req.max_samples,
+                target_modality=req.target_modality,
+            )
+            if res["modality"] == "audio":
+                state.refresh_predictors(req.taxon_id)
+            elif res["modality"] == "image":
+                state.refresh_visual_predictor()
+
+            if req.auto_train and res["ingested_count"] >= 4:
+                if res["modality"] == "image":
+                    train_visual_model(epochs=5)
+                    state.refresh_visual_predictor()
+                elif res["modality"] == "audio":
+                    comp = compile_image_dataset(raw_dir="raw_images", base_out_dir="dataset", taxon_id=res["taxon"])
+                    if comp["success"]:
+                        train_acoustic_model(data_dir="dataset", model_path=get_model_path_for_taxon(res["taxon"]), taxon_id=res["taxon"], epochs=5)
+                        state.refresh_predictors(res["taxon"])
+
+            state.hf_jobs[job_id]["status"] = "completed"
+            state.hf_jobs[job_id]["result"] = res
+            state.hf_jobs[job_id]["message"] = (
+                f"Ingested {res['ingested_count']} {res['modality']} sample(s) across {len(res['classes'])} class(es)."
+            )
+            record_job_history(job_id, "huggingface", req.dataset_id, res)
+        except Exception as exc:
+            state.hf_jobs[job_id]["status"] = "failed"
+            state.hf_jobs[job_id]["error"] = str(exc)
+            state.hf_jobs[job_id]["message"] = f"HuggingFace ingest failed: {exc}"
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return state.hf_jobs[job_id]
+
+
+@app.get("/api/ml/huggingface/jobs/{job_id}")
+def get_hf_job(job_id: str) -> dict[str, Any]:
+    job = state.hf_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="HuggingFace ingest job not found.")
+    return job
+
+
+@app.post("/api/ml/zip/ingest")
+async def upload_zip_dataset(
+    file: UploadFile = File(...),
+    target_modality: str = Form("auto"),
+    taxon_id: str = Form("universal"),
+) -> dict[str, Any]:
+    raw = await file.read()
+    try:
+        res = ingest_zip_dataset(raw, target_modality=target_modality, taxon_id=taxon_id)
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid ZIP file: {exc}")
+    state.refresh_predictors(taxon_id)
+    state.refresh_visual_predictor()
+    return res
+
+
+@app.post("/api/ml/tabular/inspect")
+async def inspect_tabular_csv(
+    file: Optional[UploadFile] = File(None),
+    saved_csv: Optional[str] = Form(None),
+) -> dict[str, Any]:
+    if file is not None:
+        df = pd.read_csv(io.BytesIO(await file.read()))
+        name = file.filename or "upload.csv"
+    elif saved_csv:
+        path = os.path.join(TABULAR_DATA_DIR, os.path.basename(saved_csv))
+        if not os.path.exists(path):
+            raise HTTPException(status_code=404, detail="CSV not found.")
+        df = pd.read_csv(path)
+        name = os.path.basename(saved_csv)
+    else:
+        raise HTTPException(status_code=400, detail="Provide a CSV upload or saved_csv.")
+    return {
+        "filename": name,
+        "rows": int(len(df)),
+        "columns": [str(c) for c in df.columns],
+        "preview": df.head(5).fillna("").to_dict(orient="records"),
+    }
+
+
+@app.post("/api/ml/tabular/train")
+async def train_tabular_endpoint(
+    target_col: Optional[str] = Form(None),
+    algorithm: str = Form("random_forest"),
+    saved_csv: Optional[str] = Form(None),
+    file: Optional[UploadFile] = File(None),
+) -> dict[str, Any]:
+    if file is not None:
+        raw = await file.read()
+        os.makedirs(TABULAR_DATA_DIR, exist_ok=True)
+        fname = os.path.basename(file.filename or "dataset.csv")
+        with open(os.path.join(TABULAR_DATA_DIR, fname), "wb") as f:
+            f.write(raw)
+        df = pd.read_csv(io.BytesIO(raw))
+    elif saved_csv:
+        path = os.path.join(TABULAR_DATA_DIR, os.path.basename(saved_csv))
+        if not os.path.exists(path):
+            raise HTTPException(status_code=404, detail="Saved CSV not found.")
+        df = pd.read_csv(path)
+    else:
+        raise HTTPException(status_code=400, detail="Provide a CSV file or select a saved CSV.")
+
+    try:
+        res = train_tabular_model(df, target_col=target_col, algorithm=algorithm)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    record_job_history(uuid.uuid4().hex[:8], "tabular_ml", f"Target: {res['target_col']}", {"val_acc": res["val_acc"], "classes": res["classes"]})
+    return res
+
+
+@app.post("/api/ml/tabular/predict")
+async def predict_tabular_endpoint(file: UploadFile = File(...)) -> dict[str, Any]:
+    df = pd.read_csv(io.BytesIO(await file.read()))
+    try:
+        return predict_tabular_df(df)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/vision/upload-model")
 async def upload_vision_model(file: UploadFile = File(...)) -> dict[str, Any]:
     filename = os.path.basename(file.filename or "custom_model.pt")
@@ -862,6 +1970,7 @@ async def start_vision_job(
         "message": "Queued tracking pipeline...",
         "result": None,
         "error": None,
+        "input_video_path": in_path,
         "video_path": out_vid,
         "npy_path": out_npy,
     }
@@ -942,6 +2051,19 @@ def get_vision_npy(job_id: str) -> FileResponse:
         media_type="application/octet-stream",
         filename=f"trajectory_{job_id}.npy",
     )
+
+
+@app.post("/api/vision/jobs/{job_id}/fuse-audio")
+def fuse_vision_audio(job_id: str, bin_sec: float = Form(0.5)) -> dict[str, Any]:
+    """Correlate video audio energy & acoustic bursts with ByteTrack locomotion velocity."""
+    job = state.vision_jobs.get(job_id)
+    if not job or job.get("status") != "completed" or not job.get("result"):
+        raise HTTPException(status_code=404, detail="Completed vision job not found.")
+    in_vid = job.get("input_video_path")
+    if not in_vid or not os.path.exists(in_vid):
+        raise HTTPException(status_code=404, detail="Original video file no longer available.")
+    traj = job["result"].get("trajectory", [])
+    return correlate_audio_and_kinematics(video_path=in_vid, trajectory=traj, bin_sec=bin_sec)
 
 
 class SaveBehaviorRequest(BaseModel):

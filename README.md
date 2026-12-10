@@ -45,47 +45,61 @@ flowchart TD
 | Capability | Bioacoustics Suite | PAMGuard | BirdNET | Ketos / OpenSoundscape | scikit-maad |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Native High Sample Rate (`sr=None`)** | ✅ | ✅ | ❌ (48 kHz cap) | ✅ | ✅ |
-| **TKEO Click & Terminal Buzz Detector** | ✅ | ✅ | ❌ | Custom CNN | Partial |
-| **Signature Whistle Contour + Inflections** | ✅ | ✅ | ❌ | Custom CNN | ❌ |
+| **TKEO Click, Buzz & Baleen Moan Detectors** | ✅ | ✅ | ❌ | Custom CNN | Partial |
+| **Whistle Contour + DTW Individual Clustering** | ✅ | ✅ (ROCCA) | ❌ | Custom CNN | ❌ |
+| **Stereo/Array TDOA Bearing + Calibrated SPL** | ✅ | ✅ | ❌ | ❌ | ❌ |
+| **Triton LTSA + Diel Actograms + Zoom-to-Raw** | ✅ | Partial | ❌ | Partial | ❌ |
 | **Time-Expanded Ultrasonic Playback (`0.2x` / `0.1x`)** | ✅ | ❌ | ❌ | ❌ | ❌ |
-| **Soundscape Indices (`ACI`, `Ht`, `Hf`, `BI`)** | ✅ | Partial | ❌ | Partial | ✅ |
-| **Praat Physics (`F0`, `HNR`, `F1–F3`, `*_omni.npz`)** | ✅ | ❌ | ❌ | ❌ | ❌ |
-| **Interactive Upload-and-Train Web UI + Live Radar** | ✅ | Desktop Java | CLI / GUI | Python Notebooks | Python Library |
-| **Raven Pro Selection Table Export (`.txt`)** | ✅ | ✅ | ✅ | Partial | ❌ |
+| **Soundscape Indices (`ACI`, `NDSI`, `ADI`, `AEI`, `Ht`, `Hf`, `BI`)** | ✅ | Partial | ❌ | Partial | ✅ |
+| **Praat Physics (`F0`, `Jitter`, `Shimmer`, `HNR`, `F1–F3`, `.TextGrid`)** | ✅ | ❌ | ❌ | ❌ | ❌ |
+| **OSmOSE APLOSE Verification + Active Learning** | ✅ | Desktop Java | CLI / GUI | Python Notebooks | Python Library |
+| **Raven Pro `.txt` Import/Export + Audio-Visual Fusion** | ✅ | ✅ | ✅ | Partial | ❌ |
 
 ---
 
-## Workspace Guide (7 Interactive Tabs)
+## Workspace Guide (9 Interactive Tabs)
 
 ### 1. Dolphin Lab (`DolphinTab`)
 Built specifically for cetacean hydrophone analysis:
-- **Echolocation Click & ICI Detector**: Applies a high-pass filter + **Teager-Kaiser Energy Operator (TKEO)** + **Median Absolute Deviation (MAD)** noise floor to locate clicks and calculate **Inter-Click Intervals (ICI in ms)**. Automatically flags dense **Terminal Feeding Buzzes / Burst-Pulses** (`ICI <= 12 ms`) and measures per-click peak/centroid frequency (kHz).
-- **Signature Whistle Contour Tracker**: Runs high-resolution STFT ridge tracking with median smoothing to trace whistle contours, count **slope inflection points**, and classify contour shapes (`Upsweep`, `Downsweep`, `Concave U-Shape`, `Convex Inverted-U`, `Flat`, `Modulated`).
-- **Time-Expanded Audible Playback**: Plays ultrasonic clicks and whistles slowed down (`0.5x`, `0.2x`, `0.1x`) so they are clearly audible on standard speakers.
-- **Soundscape Indices**: Computes **Acoustic Complexity Index (ACI)**, **Temporal Entropy ($H_t$)**, **Spectral Entropy ($H_f$)**, and **Bioacoustic Index (BI)**.
-- **Scientific Exports**: Download **Raven Pro / PAMGuard Selection Tables (`.txt`)**, **Clicks CSV**, and **Whistles CSV**.
+- **Quick Presets & Advanced Controls**: Start in 1 click with species presets (`Dolphin Clicks & Whistles`, `Feeding Buzz Hunt`, `Baleen Whale & Seal Moans`) or expand advanced PAMGuard/ROCCA tuning.
+- **Echolocation Click, ICI & Baleen Moan Detectors**: Applies high-pass + **TKEO + MAD** click detection (`ICI <= 12 ms` buzz flagging) and an optional low-frequency **Baleen Whale / Pinniped** detector (`15–600 Hz`, 20 Hz fin pulses, mysticete moans).
+- **Signature Whistle Contour & DTW Clustering**: Tracks whistle contours, counts slope inflections, classifies sweep shapes, and groups repeated individual whistles via **Dynamic Time Warping (DTW)** clustering.
+- **Calibrated SPL (`dB re 1 µPa`) & Multi-Channel TDOA Bearing**: Optional hydrophone sensitivity + gain calibration and stereo/array **GCC-PHAT TDOA** azimuth estimation.
+- **Soundscape Indices & Exports**: Computes `ACI`, `Ht`, `Hf`, `BI`, `NDSI`, `ADI`, and `AEI`; exports **Raven Pro (`.txt`)**, **Praat (`.TextGrid`)**, **Clicks CSV**, **Whistles CSV**, or sends detections directly to **APLOSE Annotator** for verification.
 
-### 2. Slicer & Classifier (`AnalyzerTab`)
+### 2. Triton LTSA (`LtsaTab`)
+MATLAB-free Long-Term Spectral Average & Soundscape Remora workspace inspired by Scripps **Triton**:
+- **Constant-Memory Streaming**: Streams multi-file hydrophone deployments (`.wav`/`.flac`/`.ogg`) or local directories into a unified `[freq × time]` LTSA matrix and exports compressed `.ltsa.npz` archives.
+- **Soundscape Remoras**: Plots deployment-wide spectral percentile curves (5th, 25th, 50th, 75th, 95th) and multi-band SPL time series (Vessel `<1 kHz`, Whistle `2–20 kHz`, Click `>20 kHz`).
+- **Zoom-to-Raw Inspector**: Click or box-select any LTSA region to seek directly into the underlying files and compute a high-resolution STFT spectrogram with native and `0.2x` time-expanded audio playback.
+
+### 3. APLOSE Annotator (`AploseTab`)
+Lightweight Python implementation of **OSmOSE APLOSE** collaborative spectrogram annotation and verification:
+- **Interactive Box & Weak Annotation**: Drag time-frequency bounding boxes directly on native-rate spectrograms (with configurable `N_FFT`, overlap, and frequency limits) and attach labels, confidence scores (1–5), and comments.
+- **Verification Queue**: Filter annotations by status (`pending`, `accepted`, `rejected`), verify detections in one click, and export **APLOSE CSV** or **Cornell Raven Pro TSV** selection tables.
+- **Direct-to-Training Crop**: Slice verified bounding boxes into band-cropped grayscale spectrograms (`raw_images/`) and WAV clips (`raw_audio/`) ready for ResNet-18 training.
+
+### 4. Slicer & Classifier (`AnalyzerTab`)
 - Upload `.wav`, `.mp3`, `.flac`, `.ogg`, `.mp4`, `.mov`, `.avi`, or spectrogram `.png`/`.jpg`.
 - Strips video audio cleanly, applies stationary noise reduction, segments calls/clicks/notes, computes **Call Rate (`/s`)** and **Mean Inter-Call Interval (ICI)**, and classifies each segment using your trained **ResNet-18** (or automatic **Zero-Shot Baseline Matching**).
 - Highlights each segment in the interactive **3D PCA Neural Feature Space** and exports labeled WAV ZIPs + CSVs.
 
-### 3. Forensics (`ForensicsTab`)
+### 5. Forensics (`ForensicsTab`)
 - Dual **Librosa + Praat (`parselmouth`)** signal inspector: Waveform, Mel-Spectrogram, MFCCs (1–13), Spectral Centroid, **Bandwidth**, **Spectral Flatness (Wiener Entropy)**, **Pitch ($F_0$)**, **Harmonicity (HNR)**, **Intensity (dB)**, and **Burg Formants ($F_1, F_2, F_3$)**.
 - Inspects existing `*_omni.npz` archives and exports `*_omni.npz` + structured `.txt` bioacoustic reports.
 
-### 4. Batch Processor (`BatchTab`)
+### 6. Batch Processor (`BatchTab`)
 - Analyze dozens of recordings via multi-file upload or recursive local directory scan.
 - Exports `bioacoustics_dataset.csv`, `batch_report.txt`, `omni_features.zip` (`*_omni.npz`), and `README_Data_Dictionary.md`.
 
-### 5. Live Radar (`RadarTab`)
+### 7. Live Radar (`RadarTab`)
 - Streams live microphone or hydrophone interface audio over WebSocket (`/ws/radar`) with real-time oscilloscope, dBFS meter, peak frequency readout, and auto-triggered vocalization detection.
 
-### 6. Kinematic & Spatial Sentinel (`SentinelTab`)
+### 8. Kinematic & Spatial Sentinel (`SentinelTab`)
 - Upload video to track birds, marine mammals, or wildlife using `yolov8n.pt` or any custom `.pt` YOLO weights you upload (`Upload .pt`).
 - Outputs browser-playable annotated H.264 MP4 video, **2D spatial movement trajectories**, **locomotion velocity breakdowns**, and `.npy` coordinate matrices.
 
-### 7. Models & Data (`LabTab`)
+### 9. Models & Data (`LabTab`)
 - Zero pre-baked data: create your own classes (e.g., `clicks`, `whistles`, `burst_pulses`, `notes`, `songs`), upload `.wav`/`.mp3`/`.flac`/`.png`/`.jpg` samples, and train `models/bioacoustics_classifier.pth` or taxon-specific checkpoints (`models/acoustic_<taxon>.pth`) with live epoch loss/accuracy curves.
 
 ---
@@ -145,6 +159,9 @@ python extract.py encounter.wav --taxon marine_cetacean --output-dir extracted_c
 # Batch Praat extraction (.npz matrices, CSV, report, data dictionary)
 python praat_pipeline.py --input-dir raw_audio --taxon marine_cetacean --out-dir praat_output
 
+# Build a Triton-style Long-Term Spectral Average (.ltsa.npz)
+python build_ltsa.py --input-dir raw_audio --time-bin 5.0 --freq-bin 200 --out deployment.ltsa.npz --recursive
+
 # Compile uploaded spectrograms and train ResNet-18
 python build_image_dataset.py --taxon marine_cetacean
 python train_ai.py --taxon marine_cetacean --epochs 15
@@ -160,19 +177,25 @@ Bioacoustics-Suite/
 │   ├── taxa.py          # Taxon calibration profiles (cetaceans, baleen, pinnipeds, avian, universal)
 │   ├── config.py        # Dynamic class discovery, checkpoint resolution, hardware helpers
 │   ├── dolphin.py       # TKEO click detector, ICI/buzzes, whistle contours, soundscape indices, Raven export
+│   ├── pam_suite.py     # Calibrated SPL, baleen moans, DTW whistle clustering, TDOA bearing, actograms, IAA
+│   ├── triton_ltsa.py   # MATLAB-free Triton LTSA streaming, percentile curves, band SPL, .ltsa.npz & zoom-to-raw
+│   ├── aplose.py        # OSmOSE APLOSE annotation, verification, active learning, CSV/Raven export & cropper
 │   ├── audio.py         # Native-sr spectrograms, segmentation, ICI/call rate, librosa forensics
-│   ├── praat.py         # Praat (parselmouth): Pitch F0, HNR, Intensity, Formants, *_omni.npz, reports
+│   ├── praat.py         # Praat (parselmouth): F0, Jitter/Shimmer, HNR, Formants, TextGrid, *_omni.npz
 │   ├── models.py        # ResNet-18 classifier, zero-shot matcher, 3D PCA, BehaviorLSTM
-│   ├── dataset.py       # Stratified ImageFolder compiler, ResNet-18 & LSTM trainers
-│   ├── vision.py        # Multi-species YOLO detection/pose + ByteTrack + 2D trajectory analytics
+│   ├── dataset.py       # Stratified ImageFolder compiler, Confusion Matrix eval, ResNet-18 & LSTM trainers
+│   ├── vision.py        # Multi-species YOLO + ByteTrack trajectories + multimodal audio-visual fusion
+│   ├── storage.py       # Lightweight SQLite history persistence (runs/suite_history.db)
 │   └── api.py           # FastAPI REST + WebSocket (/ws/radar) + SPA serving
-├── frontend/            # React + Vite + Tailwind + Plotly.js UI (7 workspaces)
+├── frontend/            # React + Vite + Tailwind + Plotly.js UI (9 workspaces)
+├── annotations/         # Saved APLOSE campaign JSON annotation files
 ├── raw_images/          # User-created classes & spectrogram PNGs
 ├── raw_audio/           # User-created classes & raw audio files
 ├── models/              # Trained .pth checkpoints & uploaded .pt YOLO weights
 ├── behavior_data/       # Harvested .npy movement sequences
 ├── server.py            # Web server launcher
 ├── launch_desktop.py    # Desktop PyWebView wrapper
+├── build_ltsa.py        # CLI Triton-style LTSA (.ltsa.npz) builder
 ├── praat_pipeline.py    # CLI batch Praat pipeline
 ├── extract.py           # CLI vocalization slicer
 ├── train_ai.py          # CLI ResNet-18 trainer
