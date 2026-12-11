@@ -2,6 +2,7 @@ cff-version: 1.2.0
 message: "If you use Bioacoustics Suite in your research, please cite this software."
 title: "Bioacoustics Suite"
 type: software
+version: "3.0.0"
 authors:
   - alias: "Alphalite07"
 repository-code: "https://github.com/Alphalite07/Bioacoustics-Suite"
@@ -13,3 +14,4 @@ keywords:
   - ltsa
   - praat
   - deep-learning
+  - reproducibility

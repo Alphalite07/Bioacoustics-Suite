@@ -4,7 +4,7 @@
 
 # Bioacoustics Suite
 
-**All-in-one marine & wildlife bioacoustics workbench — uniting PAMGuard, Triton LTSA, OSmOSE APLOSE, Praat Forensics, Raven Pro workflows, and modern PyTorch/YOLO26 AI in one dark/light studio app.**
+**Marine & Ultrasonic Passive Acoustic Monitoring (PAM) for 96–500 kHz hydrophone recordings, with native-rate analysis, multi-file deployment workspaces, and reproducible research outputs.** Terrestrial/Avian presets and optional multimodal audio–video sync are available alongside the core workflow.
 
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI_%2B_WebSocket-009688?style=flat-square&logo=fastapi&logoColor=white)](bioacoustics/api.py)
@@ -12,7 +12,7 @@
 [![PyTorch](https://img.shields.io/badge/Deep_Learning-PyTorch_%2B_Torchvision-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](bioacoustics/models.py)
 [![Ultralytics](https://img.shields.io/badge/Vision-YOLO26_%2F_YOLO11_%2B_ByteTrack-111F68?style=flat-square)](bioacoustics/vision.py)
 [![Praat](https://img.shields.io/badge/Physics-Praat_%2B_Librosa-6D28D9?style=flat-square)](bioacoustics/praat.py)
-[![Tests](https://img.shields.io/badge/Tests-16%2F16_Passing-16A34A?style=flat-square)](tests/test_bioacoustics.py)
+[![Tests](https://img.shields.io/badge/Tests-30_Passing-16A34A?style=flat-square)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
 `#bioacoustics` · `#marine-mammals` · `#dolphin-echolocation` · `#pamguard` · `#triton-ltsa` · `#aplose` · `#praat` · `#raven-pro` · `#pytorch` · `#yolo26`
@@ -27,9 +27,10 @@
 
 Bioacoustics researchers normally have to juggle **5 separate tools**: MATLAB for **Triton LTSA**, Java for **PAMGuard**, Docker/PostgreSQL for **OSmOSE APLOSE**, **Praat** for voice physics, **Raven Pro** for selection tables, and Python notebooks for **PyTorch / YOLO** training.
 
-**Bioacoustics Suite replaces that fragmented setup with one beginner-friendly app:**
+**Bioacoustics Suite centers a single local workbench on marine and ultrasonic PAM:**
 
-- **Zero MATLAB or coding required** — launch as a Windows `.exe`, desktop window, or local web studio with dark & light modes.
+- **Marine & ultrasonic first** — inspect 96–500 kHz recordings without implicit downsampling; choose Terrestrial or Avian presets where appropriate.
+- **Zero MATLAB required** — launch as a Windows `.exe`, desktop window, local web studio, or Docker service.
 - **Upload audio once (`sr=None` preserved)** — analyze ultrasonic **96–500 kHz** hydrophone recordings or **44.1 kHz** avian/wildlife audio across every tool automatically without re-uploading per tab.
 - **Built-in interactive demos & field tutorial** — test everything in seconds using the built-in **96 kHz Dolphin Encounter** and **Avian Song** generators and the step-by-step **Tutorial & Field Guide** tab.
 
@@ -64,7 +65,7 @@ Instead of forcing you to upload the same file over and over across different wi
 - **Standalone Windows `.exe`:** Run `python build_exe.py --mode both` (or [`Build_EXE.bat`](Build_EXE.bat)) to package `dist/BioacousticsSuite_Server/BioacousticsSuite_Server.exe` and `dist/BioacousticsSuite_Desktop/BioacousticsSuite_Desktop.exe`.
 
 ### 2. Install & Run from Source (Windows / macOS / Linux)
-Requires **Python 3.10 – 3.12** and **FFmpeg** on `PATH` *(Node.js 20+ only if editing the React frontend)*.
+Requires **Python 3.11+** and **FFmpeg** on `PATH`. Build the frontend from source with **Node.js 20+**:
 
 ```bash
 git clone https://github.com/Alphalite07/Bioacoustics-Suite.git
@@ -77,13 +78,18 @@ python -m venv .venv
 source .venv/bin/activate
 
 pip install -r requirements.txt
-python server.py --open
+pip install -e .
+npm --prefix frontend ci
+npm --prefix frontend run build
+biosuite serve --open
 ```
 
 Or launch as a standalone desktop GUI window:
 ```bash
-python launch_desktop.py
+biosuite desktop
 ```
+
+Use the compatibility launchers `python server.py --open` and `python launch_desktop.py` if needed.
 
 ### 3. Try It in 3 Clicks (No Recording Required)
 1. Open **Overview & Demo** and click **Demo Dolphin Encounter (96 kHz)**.
@@ -106,7 +112,7 @@ python launch_desktop.py
 | **Annotation & Physics** | **Praat Forensics** | Fundamental pitch (`F0`), Jitter, Shimmer, HNR, intensity, Burg formants (`F1–F3`), MFCCs, `.TextGrid` & `*_omni.npz` reports. |
 | **Annotation & Physics** | **Slicer & Classifier** | Strip video/audio into vocalization clips, compute call rate & ICI, classify calls, and explore the **3D PCA Neural Space**. |
 | **Scale, Vision & AI** | **Batch & Actograms** | Bulk folder/multi-file acoustic processing + 24-hour diel & lunar presence heatmaps (`ZIP` + Data Dictionary export). |
-| **Scale, Vision & AI** | **Kinematic Sentinel** | Track animals in video with **YOLO26 / YOLO26-Pose / YOLO11 / YOLOv8 + ByteTrack**, export H.264 MP4s & correlate velocity with calls. |
+| **Scale, Vision & AI** | **Optional Multimodal Sync** | Attach an offset video to a deployment, seek it from acoustic LTSA time, and optionally view YOLO/ByteTrack tracking overlays. |
 | **Scale, Vision & AI** | **AI Studio & Data** | Train custom acoustic models, dolphin dorsal-fin / wildlife Photo ID, stream HuggingFace datasets, upload ZIPs & train CSV behavior ML. |
 
 ---
@@ -119,6 +125,48 @@ In **AI Studio & Data**, you can train models without writing any training code:
 - **Dolphin & Wildlife Photo ID:** Upload dorsal fin photos or animal species photos under `raw_photos/` to train a custom visual ID classifier (`models/visual_classifier.pth`).
 - **HuggingFace Hub & ZIP Importer:** Stream labeled audio, image, or tabular datasets directly from any HuggingFace repo ID, or drop a structured `.zip` archive.
 - **Tabular & Behavior ML (CSV) + Behavior LSTM:** Upload any feature or sensor CSV, pick any target column, and train a Random Forest / Gradient Boosting / Logistic model — or train a temporal `BehaviorLSTM` on skeletal `.npy` trajectories.
+
+### Active Learning from APLOSE
+
+For a multi-file project, index verified human annotations in SQLite, sort uncertain predictions first, then choose **Retrain Few-Shot Probe**. Training exports accepted/relabeled slices with a deterministic file-grouped train/validation/test split, records the seed, and stores the embedding-probe checkpoint, per-class metrics, confusion matrix, and round history. If a recording is the only source for a class, it remains in training rather than leaking into evaluation.
+
+---
+
+## Deployment Workspace
+
+Switch the top-bar workspace to **Multi-File Deployment**, create a project from a local audio directory, and index WAV/FLAC headers and hashes in place. The deployment LTSA is disk-backed; clicking its timeline loads a bounded native-sample-rate slice for APLOSE or PAMGuard. Optional video can be attached with `video_offset_sec`; clicking the acoustic timeline seeks the video, and the optional YOLO/ByteTrack action produces annotated playback.
+
+---
+
+## Reproducibility and Benchmarks
+
+Exports and trained checkpoints include a `*.run_manifest.json` sidecar (or an `X-Run-Manifest-URL` response header for in-memory API downloads). Manifests record version, Git revision when available, UTC time, native audio sample rate and SHA-256 when available, DSP/detector settings, calibration, model hash, and training seed. No optional model weights are downloaded during tests.
+
+The offline synthetic benchmark is run with:
+
+```bash
+biosuite benchmark
+```
+
+By default it uses deterministic 96 kHz mixed click/buzz/whistle scenes at 20, 10, 5, 0, and -5 dB SNR, writing JSON, Markdown, and LaTeX tables to `benchmarks/`. For a real dataset and Raven Pro TSV:
+
+```bash
+biosuite benchmark --mode real --input-dir path/to/recordings --ground-truth path/to/selections.txt --output-dir benchmarks
+```
+
+### Benchmark Results
+
+Default synthetic run, seed 42, 3-second scenes; measured SNR is within 0.01 dB of target. False positives/hour is extrapolated from these short scenes and is highly duration-sensitive. The click-only detector currently labels many whistle/background peaks as clicks; these results expose that limitation and are not a claim of field-ready specificity.
+
+| SNR | Precision | Recall | F1 | False positives/hour |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 dB | 0.177 | 1.000 | 0.301 | 61,200 |
+| 10 dB | 0.196 | 1.000 | 0.328 | 54,000 |
+| 5 dB | 0.193 | 1.000 | 0.324 | 55,200 |
+| 0 dB | 0.193 | 1.000 | 0.324 | 55,200 |
+| -5 dB | 0.180 | 1.000 | 0.306 | 60,000 |
+
+The exact generated tables are [`benchmarks/results.md`](benchmarks/results.md), [`benchmarks/results.tex`](benchmarks/results.tex), and [`benchmarks/results.json`](benchmarks/results.json).
 
 ---
 
@@ -170,22 +218,31 @@ Switch the global **Taxon** dropdown in the top bar at any time to recalibrate f
 <summary><strong>CLI Power-User Tools &amp; Windows Executables (Click to Expand)</strong></summary>
 
 ```bash
-# Slice vocalizations from an encounter recording
-python extract.py encounter.wav --taxon marine_cetacean --output-dir extracted_clips
+# Start the local workbench or desktop UI
+biosuite serve --open
+biosuite desktop
 
-# Batch Praat extraction (.npz matrices, CSV, report, data dictionary)
-python praat_pipeline.py --input-dir raw_audio --taxon marine_cetacean --out-dir praat_output
+# Build an LTSA, extract Praat features, build a dataset, and train
+biosuite ltsa raw_audio --out deployment.ltsa.npz --recursive
+biosuite praat recording.wav --taxon marine_cetacean
+biosuite dataset build --taxon marine_cetacean
+biosuite train --taxon marine_cetacean --epochs 15
 
-# Build a Triton-style Long-Term Spectral Average (.ltsa.npz)
-python build_ltsa.py --input-dir raw_audio --time-bin 5.0 --freq-bin 200 --out deployment.ltsa.npz --recursive
-
-# Compile uploaded spectrograms and train acoustic CNN
-python build_image_dataset.py --taxon marine_cetacean
-python train_ai.py --taxon marine_cetacean --epochs 15
+# Default synthetic benchmark, or evaluate against a Raven table
+biosuite benchmark
+biosuite benchmark --mode real --input-dir recordings --ground-truth selections.txt
 
 # Package standalone Windows Server & Desktop .exe bundles
 python build_exe.py --mode both
 ```
+
+Containerized deployment:
+
+```bash
+docker compose up --build
+```
+
+Compose binds to `127.0.0.1` by default. The API is intended for a trusted local workstation and has no authentication; do not bind it to a public interface without adding access controls.
 
 </details>
 
@@ -205,7 +262,12 @@ Bioacoustics-Suite/
 │   ├── praat.py         # Praat (parselmouth): F0, Jitter/Shimmer, HNR, Formants, TextGrid, *_omni.npz
 │   ├── models.py        # ResNet-18/50, ConvNeXt-Tiny, EfficientNet-B0, MobileNetV3, 3D PCA, BehaviorLSTM
 │   ├── dataset.py       # Stratified ImageFolder compiler, Confusion Matrix eval, CNN & LSTM trainers
-│   ├── vision.py        # Multi-species YOLO26/YOLO11/YOLOv8 + ByteTrack trajectories + audio-visual fusion
+│   ├── project.py       # SQLite deployment indexing, slices, annotations, and model runs
+│   ├── learning.py      # Deterministic grouped splits, few-shot embeddings, and thesis metrics
+│   ├── manifest.py      # SHA-256 reproducibility sidecars for exports and model checkpoints
+│   ├── benchmark.py     # Raven-grounded real benchmark and offline synthetic SNR harness
+│   ├── multimodal/      # Optional video sync, YOLO/ByteTrack tracking, and behavior interfaces
+│   ├── cli/             # Unified biosuite CLI and importable compatibility modules
 │   ├── universal_ml.py  # Photo ID CNN, HuggingFace Hub streaming, ZIP ingest & Tabular/Behavior ML
 │   ├── storage.py       # Lightweight SQLite history persistence (runs/suite_history.db)
 │   └── api.py           # FastAPI REST + Unified Pipeline (/api/pipeline/run) + WebSocket (/ws/radar)

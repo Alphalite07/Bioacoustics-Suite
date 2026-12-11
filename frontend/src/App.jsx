@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import {
   Activity,
   BookOpen,
@@ -25,14 +25,17 @@ import OverviewTab from './tabs/OverviewTab'
 import TutorialTab from './tabs/TutorialTab'
 import PipelineTab from './tabs/PipelineTab'
 import AnalyzerTab from './tabs/AnalyzerTab'
-import AploseTab from './tabs/AploseTab'
 import DolphinTab from './tabs/DolphinTab'
 import ForensicsTab from './tabs/ForensicsTab'
 import BatchTab from './tabs/BatchTab'
 import LtsaTab from './tabs/LtsaTab'
 import RadarTab from './tabs/RadarTab'
-import SentinelTab from './tabs/SentinelTab'
-import LabTab from './tabs/LabTab'
+import ProjectBar from './components/ProjectBar'
+
+const AploseTab = lazy(() => import('./tabs/AploseTab'))
+const SentinelTab = lazy(() => import('./tabs/SentinelTab'))
+const LabTab = lazy(() => import('./tabs/LabTab'))
+const DeploymentLtsa = lazy(() => import('./components/DeploymentLtsa'))
 
 const NAV_GROUPS = [
   {
@@ -63,7 +66,7 @@ const NAV_GROUPS = [
     label: 'Scale, Vision & AI',
     items: [
       { id: 'batch', label: 'Batch & Actograms', icon: FolderKanban },
-      { id: 'sentinel', label: 'Kinematic Sentinel', icon: Video },
+      { id: 'sentinel', label: 'Optional Multimodal Sync', icon: Video },
       { id: 'lab', label: 'AI Studio & Data', icon: Database },
     ],
   },
@@ -99,6 +102,10 @@ export default function App() {
 
   // Shared active recording across tabs + cross-tab session cache
   const [sharedAudioFile, setSharedAudioFile] = useState(null)
+  const [workspaceMode, setWorkspaceMode] = useState('quick')
+  const [activeProjectId, setActiveProjectId] = useState(null)
+  const [projectRevision, setProjectRevision] = useState(0)
+  const [projectTrainingMetrics, setProjectTrainingMetrics] = useState(null)
   const [dolphinHandoffFile, setDolphinHandoffFile] = useState(null)
   const [aploseHandoff, setAploseHandoff] = useState(null)
   const [pipelineRunning, setPipelineRunning] = useState(false)
@@ -279,6 +286,16 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <ProjectBar
+              mode={workspaceMode}
+              onModeChange={(mode) => {
+                setWorkspaceMode(mode)
+                if (mode === 'deployment') setActiveTab('ltsa')
+              }}
+              activeProjectId={activeProjectId}
+              onProjectChange={setActiveProjectId}
+              onProjectUpdated={() => setProjectRevision((revision) => revision + 1)}
+            />
             <label className="inline-flex items-center gap-1.5 rounded border border-zinc-300 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer">
               <Upload className="h-3 w-3" />
               <span>{sharedAudioFile ? 'Switch Audio' : 'Upload Audio Once'}</span>
@@ -414,6 +431,13 @@ export default function App() {
                 Pipeline error: {pipelineError}
               </div>
             )}
+            <Suspense
+              fallback={
+                <div role="status" className="panel-muted p-4 text-xs text-zinc-500">
+                  Loading workspace view…
+                </div>
+              }
+            >
             {activeTab === 'overview' && (
               <OverviewTab
                 status={status}
@@ -467,14 +491,24 @@ export default function App() {
               />
             )}
             {activeTab === 'ltsa' && (
-              <LtsaTab
-                cmap={cmap}
-                sharedFile={sharedAudioFile}
-                cachedData={audioSessionCache?.ltsa || null}
-                onCacheUpdate={(val) => updateTabCache('ltsa', val)}
-                onSendToDolphin={sendSliceToDolphin}
-                onSendToAplose={sendToAplose}
-              />
+              workspaceMode === 'deployment' ? (
+                <DeploymentLtsa
+                  projectId={activeProjectId}
+                  projectRevision={projectRevision}
+                  cmap={cmap}
+                  onSendToDolphin={sendSliceToDolphin}
+                  onSendToAplose={sendToAplose}
+                />
+              ) : (
+                <LtsaTab
+                  cmap={cmap}
+                  sharedFile={sharedAudioFile}
+                  cachedData={audioSessionCache?.ltsa || null}
+                  onCacheUpdate={(val) => updateTabCache('ltsa', val)}
+                  onSendToDolphin={sendSliceToDolphin}
+                  onSendToAplose={sendToAplose}
+                />
+              )
             )}
             {activeTab === 'aplose' && (
               <AploseTab
@@ -488,6 +522,10 @@ export default function App() {
                 onRefreshStatus={() => {
                   refreshStatus()
                   refreshTaxa()
+                }}
+                onOpenTraining={(result) => {
+                  setProjectTrainingMetrics(result)
+                  selectTab('lab')
                 }}
               />
             )}
@@ -511,12 +549,14 @@ export default function App() {
               <LabTab
                 taxonId={taxonId}
                 status={status}
+                projectTrainingMetrics={projectTrainingMetrics}
                 onRefreshStatus={() => {
                   refreshStatus()
                   refreshTaxa()
                 }}
               />
             )}
+            </Suspense>
           </div>
         </main>
       </div>

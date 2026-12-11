@@ -6,9 +6,10 @@ import argparse
 import os
 import subprocess
 import sys
+from typing import Sequence
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Package Bioacoustics Suite as Windows .exe")
     parser.add_argument(
         "--mode",
@@ -17,7 +18,7 @@ def main() -> None:
         help="Which executable target to build (default: both)",
     )
     parser.add_argument("--onefile", action="store_true", help="Bundle into single .exe file")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not os.path.isdir(os.path.join("frontend", "dist")):
         raise SystemExit("Missing frontend/dist. Run 'npm --prefix frontend run build' first.")

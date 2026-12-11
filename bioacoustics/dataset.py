@@ -24,6 +24,8 @@ from .config import (
     get_model_path_for_taxon,
 )
 from .models import BehaviorLSTM, build_image_backbone
+from .learning import seed_everything
+from .manifest import write_run_manifest
 from .taxa import get_taxon_profile
 
 
@@ -136,9 +138,11 @@ def train_acoustic_model(
     epochs: int = 12,
     lr: float = 5e-4,
     batch_size: int = 8,
+    seed: int = 42,
     progress_cb: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> dict[str, Any]:
     """Train acoustic spectrogram classifier (ResNet-18 / ConvNeXt-Tiny / EfficientNet-B0 / MobileNetV3) and export checkpoint."""
+    seed_everything(seed)
     profile = get_taxon_profile(taxon_id)
     out_model_path = model_path or get_model_path_for_taxon(profile.id)
     os.makedirs(os.path.dirname(out_model_path) or ".", exist_ok=True)
@@ -288,6 +292,12 @@ def train_acoustic_model(
         "evaluation": eval_summary,
     }
     torch.save(checkpoint, out_model_path)
+    write_run_manifest(
+        out_model_path,
+        training_seed=seed,
+        model_checkpoint_path=out_model_path,
+        extra={"taxon": profile.id, "backbone": backbone, "dataset_dir": os.path.realpath(data_dir)},
+    )
     if device.type == "cuda":
         torch.cuda.empty_cache()
 
@@ -297,6 +307,7 @@ def train_acoustic_model(
         "backbone": backbone,
         "classes": class_names,
         "dataset_sizes": dataset_sizes,
+        "seed": int(seed),
         "device": device.type,
         "best_val_acc": round(best_val_acc, 4) if has_val else None,
         "history": history,
@@ -364,9 +375,11 @@ def train_behavior_model(
     epochs: int = 150,
     lr: float = 1e-3,
     sequence_length: int = SEQUENCE_LENGTH,
+    seed: int = 42,
     progress_cb: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> dict[str, Any]:
     """Train BehaviorLSTM on skeletal trajectories and save weights."""
+    seed_everything(seed)
     X, Y, counts = load_behavior_sequences(behavior_dir, sequence_length=sequence_length)
     device = get_device()
     model = BehaviorLSTM().to(device)
@@ -399,6 +412,12 @@ def train_behavior_model(
             progress_cb(metrics)
 
     torch.save(model.state_dict(), model_path)
+    write_run_manifest(
+        model_path,
+        training_seed=seed,
+        model_checkpoint_path=model_path,
+        extra={"dataset_dir": os.path.realpath(behavior_dir), "sequence_length": sequence_length},
+    )
     return {
         "model_path": model_path,
         "chunks": int(len(X)),

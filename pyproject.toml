@@ -1,9 +1,22 @@
 [project]
 name = "bioacoustics-suite"
 version = "3.0.0"
-description = "Multi-taxa bioacoustics & wildlife monitoring suite for dolphins, marine mammals, birds, and wildlife."
+description = "Marine and ultrasonic passive acoustic monitoring workbench."
 readme = "README.md"
-requires-python = ">=3.10,<3.13"
+requires-python = ">=3.11"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["build_exe"]
+
+[tool.setuptools.packages.find]
+include = ["bioacoustics*"]
+
+[project.scripts]
+biosuite = "bioacoustics.cli.main:main"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

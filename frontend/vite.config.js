@@ -14,4 +14,30 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) {
+            return 'vendor-react'
+          }
+          if (/\/node_modules\/plotly\.js\/src\/traces\//.test(id)) {
+            return 'vendor-plotly-traces'
+          }
+          if (/\/node_modules\/plotly\.js\/src\/plots\//.test(id)) {
+            return 'vendor-plotly-plots'
+          }
+          if (/\/node_modules\/plotly\.js\/src\/components\//.test(id)) {
+            return 'vendor-plotly-components'
+          }
+          if (id.includes('/node_modules/plotly.js/')) {
+            return 'vendor-plotly-core'
+          }
+          if (id.includes('/node_modules/lucide-react/')) {
+            return 'vendor-icons'
+          }
+        },
+      },
+    },
+  },
 })

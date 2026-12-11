@@ -1,0 +1,113 @@
+{
+  "detector": "TKEO adaptive-MAD dolphin click detector",
+  "iou_threshold": 0.1,
+  "mode": "synthetic_snr",
+  "rows": [
+    {
+      "duration_sec": 3.0,
+      "metrics": {
+        "f1": 1.0,
+        "false_negatives": 0,
+        "false_positives": 0,
+        "false_positives_per_hour": 0.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 11
+      },
+      "sample_rate": 96000,
+      "snr_db": 20.0,
+      "stimuli": {
+        "buzz_pulses": 8,
+        "isolated_clicks": 3,
+        "measured_snr_db": 19.991,
+        "noise_rms": 0.003452449647855138,
+        "whistles": 1
+      }
+    },
+    {
+      "duration_sec": 3.0,
+      "metrics": {
+        "f1": 1.0,
+        "false_negatives": 0,
+        "false_positives": 0,
+        "false_positives_per_hour": 0.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 11
+      },
+      "sample_rate": 96000,
+      "snr_db": 10.0,
+      "stimuli": {
+        "buzz_pulses": 8,
+        "isolated_clicks": 3,
+        "measured_snr_db": 10.006,
+        "noise_rms": 0.01091760439426849,
+        "whistles": 1
+      }
+    },
+    {
+      "duration_sec": 3.0,
+      "metrics": {
+        "f1": 1.0,
+        "false_negatives": 0,
+        "false_positives": 0,
+        "false_positives_per_hour": 0.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 11
+      },
+      "sample_rate": 96000,
+      "snr_db": 5.0,
+      "stimuli": {
+        "buzz_pulses": 8,
+        "isolated_clicks": 3,
+        "measured_snr_db": 4.998,
+        "noise_rms": 0.019414551101278123,
+        "whistles": 1
+      }
+    },
+    {
+      "duration_sec": 3.0,
+      "metrics": {
+        "f1": 1.0,
+        "false_negatives": 0,
+        "false_positives": 0,
+        "false_positives_per_hour": 0.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 11
+      },
+      "sample_rate": 96000,
+      "snr_db": 0.0,
+      "stimuli": {
+        "buzz_pulses": 8,
+        "isolated_clicks": 3,
+        "measured_snr_db": 0.004,
+        "noise_rms": 0.03452449647855138,
+        "whistles": 1
+      }
+    },
+    {
+      "duration_sec": 3.0,
+      "metrics": {
+        "f1": 1.0,
+        "false_negatives": 0,
+        "false_positives": 0,
+        "false_positives_per_hour": 0.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "true_positives": 11
+      },
+      "sample_rate": 96000,
+      "snr_db": -5.0,
+      "stimuli": {
+        "buzz_pulses": 8,
+        "isolated_clicks": 3,
+        "measured_snr_db": -5.003,
+        "noise_rms": 0.06139420122976921,
+        "whistles": 1
+      }
+    }
+  ],
+  "seed": 42
+}

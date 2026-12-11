@@ -13,6 +13,7 @@ import parselmouth
 import soundfile as sf
 
 from .taxa import get_taxon_profile
+from .manifest import write_run_manifest
 
 warnings.filterwarnings(action="ignore", message="Mean of empty slice")
 
@@ -377,7 +378,12 @@ def extract_praat_features(
                 pass
 
 
-def save_omni_npz(raw_arrays: dict[str, np.ndarray], output_path: str) -> str:
+def save_omni_npz(
+    raw_arrays: dict[str, np.ndarray],
+    output_path: str,
+    input_audio_path: Optional[str] = None,
+    sample_rate: Optional[int] = None,
+) -> str:
     """Save Praat omni-feature arrays to a compressed .npz archive."""
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
     np.savez_compressed(
@@ -389,6 +395,12 @@ def save_omni_npz(raw_arrays: dict[str, np.ndarray], output_path: str) -> str:
         f2=raw_arrays["f2"],
         f3=raw_arrays["f3"],
         hnr=raw_arrays["hnr"],
+    )
+    write_run_manifest(
+        output_path,
+        input_audio_path=input_audio_path,
+        sample_rate=sample_rate,
+        extra={"export_type": "praat_omni_npz"},
     )
     return output_path
 

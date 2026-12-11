@@ -78,8 +78,16 @@ def build_image_backbone(
 
     def _load(factory: Any, weights_enum: Any) -> nn.Module:
         if pretrained:
+            weights = weights_enum.DEFAULT
+            cached_path = os.path.join(
+                torch.hub.get_dir(), "checkpoints", os.path.basename(weights.url)
+            )
+            if not os.path.isfile(cached_path) and os.environ.get(
+                "BIOSUITE_ALLOW_WEIGHT_DOWNLOAD"
+            ) != "1":
+                return factory(weights=None)
             try:
-                return factory(weights=weights_enum.DEFAULT)
+                return factory(weights=weights)
             except Exception:
                 return factory(weights=None)
         return factory(weights=None)

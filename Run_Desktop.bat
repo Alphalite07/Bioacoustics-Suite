@@ -1,7 +1,8 @@
 @echo off
 cd /d "%~dp0"
 if exist ".venv\Scripts\python.exe" (
-  ".venv\Scripts\python.exe" launch_desktop.py
+  ".venv\Scripts\python.exe" -m bioacoustics.cli.main desktop
 ) else (
-  python launch_desktop.py
+  python -m bioacoustics.cli.main desktop
 )
+exit /b %ERRORLEVEL%

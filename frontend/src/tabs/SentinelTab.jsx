@@ -125,9 +125,12 @@ export default function SentinelTab({ status, onRefreshStatus }) {
     <div className="space-y-5">
       <div className="panel p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-900">Kinematic &amp; Spatial Sentinel</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-zinc-900">Optional Multimodal Sync</h2>
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700">Optional</span>
+          </div>
           <p className="text-xs text-zinc-500">
-            Multi-species YOLO detection/pose tracking, ByteTrack trajectories, 2D path mapping, and locomotion velocity analysis.
+            Attach a synchronized video to a deployment for YOLO/ByteTrack tracking, 2D trajectories, and locomotion analysis.
           </p>
         </div>
 

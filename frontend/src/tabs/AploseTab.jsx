@@ -45,6 +45,7 @@ export default function AploseTab({
   onCacheUpdate = null,
   onFileChange = null,
   onRefreshStatus,
+  onOpenTraining = null,
 }) {
   const [campaigns, setCampaigns] = useState(['default_campaign'])
   const [campaign, setCampaign] = useState('default_campaign')
@@ -83,6 +84,7 @@ export default function AploseTab({
   const [confidence, setConfidence] = useState(5)
   const [comment, setComment] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
+  const [projectContext, setProjectContext] = useState(null)
 
   const colorscale = PLOTLY_COLORSCALES[cmap] || 'Viridis'
 
@@ -97,6 +99,28 @@ export default function AploseTab({
   }, [])
 
   const loadAnnotations = useCallback((camp, fname) => {
+    if (projectContext?.projectId && projectContext?.fileId) {
+      fetch(`/api/projects/${projectContext.projectId}/annotations?file_id=${encodeURIComponent(projectContext.fileId)}`)
+        .then((r) => r.json())
+        .then((d) => {
+          const offset = Number(projectContext.offsetSec || 0)
+          setAnnotations((d.annotations || []).map((a) => ({
+            ...a,
+            start_time: Number((a.start_sec - offset).toFixed(4)),
+            end_time: Number((a.end_sec - offset).toFixed(4)),
+            min_freq: a.min_hz,
+            max_freq: a.max_hz,
+            status: a.verified_status,
+            confidence: a.confidence == null ? 3 : Math.max(1, Math.round(a.confidence * 5)),
+            uncertainty: a.confidence == null ? 0.5 : 1 - a.confidence,
+            annotator: a.source,
+            filename: a.filename?.split(/[\\/]/).pop() || 'recording',
+          })))
+        })
+        .catch((err) => setError(err.message || 'Could not load project annotations'))
+      setAgreement(null)
+      return
+    }
     const q = fname ? `?filename=${encodeURIComponent(fname)}` : ''
     fetch(`/api/aplose/campaigns/${encodeURIComponent(camp)}/annotations${q}`)
       .then((r) => r.json())
@@ -106,7 +130,7 @@ export default function AploseTab({
       .then((r) => r.json())
       .then((d) => setAgreement(d))
       .catch(() => {})
-  }, [])
+  }, [projectContext])
 
   useEffect(() => {
     loadCampaigns()
@@ -157,6 +181,7 @@ export default function AploseTab({
   useEffect(() => {
     if (handoff?.file) {
       if (handoff.campaign) setCampaign(handoff.campaign)
+      setProjectContext(handoff.projectContext || null)
       setFile(handoff.file)
       computeSpec(handoff.file)
     }
@@ -200,6 +225,29 @@ export default function AploseTab({
     try {
       const cleanLbl = label.trim()
       if (!quickTags.includes(cleanLbl)) setQuickTags((p) => [cleanLbl, ...p.slice(0, 9)])
+      if (projectContext?.projectId && projectContext?.fileId) {
+        const offset = Number(projectContext.offsetSec || 0)
+        const response = await fetch(`/api/projects/${projectContext.projectId}/annotations`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            file_id: projectContext.fileId,
+            start_sec: offset + (annType === 'weak' ? 0 : Number(boxStart)),
+            end_sec: offset + (annType === 'weak' ? specData.duration_sec : Number(boxEnd)),
+            min_hz: annType === 'weak' ? specData.fmin_hz : Number(boxFmin),
+            max_hz: annType === 'weak' ? specData.fmax_hz : Number(boxFmax),
+            label: cleanLbl,
+            confidence: Number(confidence) / 5,
+            source: 'human',
+            verified_status: phase === 'verification' ? 'accepted' : 'pending',
+          }),
+        })
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.detail || 'Failed to save project annotation')
+        setComment('')
+        loadAnnotations(campaign, specData.filename)
+        return
+      }
       const res = await fetch(
         `/api/aplose/campaigns/${encodeURIComponent(campaign)}/annotations`,
         {
@@ -238,6 +286,26 @@ export default function AploseTab({
     async (annId, bodyObj) => {
       setError('')
       try {
+        if (projectContext?.projectId) {
+          const projectBody = {
+            verified_status: bodyObj.status || bodyObj.verified_status,
+            label: bodyObj.label,
+            confidence: bodyObj.confidence == null ? undefined : Number(bodyObj.confidence) / 5,
+          }
+          Object.keys(projectBody).forEach((key) => projectBody[key] === undefined && delete projectBody[key])
+          const projectResponse = await fetch(
+            `/api/projects/${projectContext.projectId}/annotations/${annId}`,
+            {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(projectBody),
+            },
+          )
+          const projectResult = await projectResponse.json()
+          if (!projectResponse.ok) throw new Error(projectResult.detail || 'Project annotation update failed')
+          loadAnnotations(campaign, specData?.filename || '')
+          return
+        }
         const res = await fetch(
           `/api/aplose/campaigns/${encodeURIComponent(campaign)}/annotations/${annId}`,
           {
@@ -255,12 +323,22 @@ export default function AploseTab({
         setError(err.message)
       }
     },
-    [campaign, specData?.filename, loadAnnotations],
+    [campaign, specData?.filename, loadAnnotations, projectContext],
   )
 
   const handleDelete = async (annId) => {
     setError('')
     try {
+      if (projectContext?.projectId) {
+        const response = await fetch(
+          `/api/projects/${projectContext.projectId}/annotations/${annId}`,
+          { method: 'DELETE' },
+        )
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.detail || 'Project annotation delete failed')
+        loadAnnotations(campaign, specData?.filename || '')
+        return
+      }
       const res = await fetch(
         `/api/aplose/campaigns/${encodeURIComponent(campaign)}/annotations/${annId}`,
         { method: 'DELETE' },
@@ -298,6 +376,13 @@ export default function AploseTab({
   }
 
   const handleActiveLearningSort = async () => {
+    if (projectContext?.projectId) {
+      setAnnotations((current) => [...current].sort(
+        (a, b) => Number(b.uncertainty || 0) - Number(a.uncertainty || 0),
+      ))
+      setInfoMsg('Sorted project annotations by uncertainty (lowest confidence first).')
+      return
+    }
     if (!specData?.session_id) return
     setError('')
     try {
@@ -347,6 +432,33 @@ export default function AploseTab({
     }
   }
 
+  const handleProjectRetrain = async () => {
+    if (!projectContext?.projectId) return
+    setCropping(true)
+    setError('')
+    setInfoMsg('')
+    try {
+      const response = await fetch(
+        `/api/projects/${projectContext.projectId}/active-learning/retrain`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ seed: 42, backbone: 'resnet18' }),
+        },
+      )
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.detail || 'Active-learning retrain failed')
+      setInfoMsg(
+        `Round ${result.round} complete · Macro-F1 ${result.metrics.macro_f1} · PR-AUC ${result.metrics.macro_pr_auc ?? 'n/a'}`,
+      )
+      onOpenTraining?.(result)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setCropping(false)
+    }
+  }
+
   useEffect(() => {
     const onKey = (e) => {
       const tag = e.target?.tagName?.toLowerCase()
@@ -366,7 +478,7 @@ export default function AploseTab({
   }, [annotations, handlePatchAnnotation])
 
   const verifiedCount = useMemo(
-    () => annotations.filter((a) => a.status === 'accepted' || a.status === 'rejected').length,
+    () => annotations.filter((a) => ['accepted', 'rejected', 'relabeled'].includes(a.status)).length,
     [annotations],
   )
   const progressPct = annotations.length ? Math.round((verifiedCount / annotations.length) * 100) : 0
@@ -712,6 +824,7 @@ export default function AploseTab({
               <option value="pending">Pending</option>
               <option value="accepted">Accepted</option>
               <option value="rejected">Rejected</option>
+              <option value="relabeled">Relabeled</option>
             </select>
             {agreement && agreement.cohens_kappa !== null && (
               <span className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] text-zinc-700">
@@ -721,9 +834,15 @@ export default function AploseTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {specData?.session_id && annotations.length > 0 && (
+            {(projectContext?.projectId || specData?.session_id) && annotations.length > 0 && (
               <button type="button" onClick={handleActiveLearningSort} className="btn-secondary">
                 <Sparkles className="h-3.5 w-3.5" /> AI Priority Sort
+              </button>
+            )}
+            {projectContext?.projectId && annotations.some((a) => a.status === 'accepted' || a.status === 'relabeled') && (
+              <button type="button" onClick={handleProjectRetrain} disabled={cropping} className="btn-primary">
+                {cropping ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                Retrain Few-Shot Probe
               </button>
             )}
             <a href={`/api/aplose/campaigns/${encodeURIComponent(campaign)}/export/csv`} className="btn-secondary"><Download className="h-3.5 w-3.5" /> APLOSE CSV</a>

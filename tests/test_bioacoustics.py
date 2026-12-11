@@ -204,6 +204,7 @@ def test_compile_dataset_train_and_zero_shot(tmp_path):
         batch_size=4,
     )
     assert os.path.exists(model_out)
+    assert os.path.exists(f"{model_out}.run_manifest.json")
     assert sorted(res["classes"]) == sorted(user_classes)
     assert res["evaluation"] is not None
     assert len(res["evaluation"]["confusion_matrix"]) == len(user_classes)
@@ -260,6 +261,7 @@ def test_praat_multi_taxa_and_npz(tmp_path):
 
     npz_path = tmp_path / "whistle_omni.npz"
     save_omni_npz(feat["raw_arrays"], str(npz_path))
+    assert os.path.exists(f"{npz_path}.run_manifest.json")
     loaded = load_omni_data(str(npz_path))
     assert loaded["formants"].shape[0] == 3
     assert not np.isnan(loaded["pitch"]).any()
@@ -577,6 +579,7 @@ def test_ltsa_and_aplose_api_endpoints(tmp_path, monkeypatch):
         "delete_annotation",
         lambda campaign, ann_id: aplose_mod.delete_annotation(campaign, ann_id, base_dir=ann_dir),
     )
+    monkeypatch.setattr(api_mod, "JOBS_ROOT", str(tmp_path / "jobs"))
     monkeypatch.setattr(
         api_mod,
         "crop_annotations_to_training_set",
@@ -645,8 +648,15 @@ def test_ltsa_and_aplose_api_endpoints(tmp_path, monkeypatch):
     assert patch_resp.status_code == 200
     assert patch_resp.json()["annotation"]["status"] == "accepted"
 
-    assert "whistle" in client.get("/api/aplose/campaigns/test_camp/export/csv").text
-    assert "Begin Time (s)" in client.get("/api/aplose/campaigns/test_camp/export/raven").text
+    csv_export = client.get("/api/aplose/campaigns/test_camp/export/csv")
+    assert "whistle" in csv_export.text
+    manifest_url = csv_export.headers["X-Run-Manifest-URL"]
+    manifest = client.get(manifest_url).json()
+    assert manifest["extra"]["export_type"] == "aplose_csv"
+    assert manifest["created_at_utc"].endswith("+00:00")
+    raven_export = client.get("/api/aplose/campaigns/test_camp/export/raven")
+    assert "Begin Time (s)" in raven_export.text
+    assert raven_export.headers.get("X-Run-Manifest-URL")
 
     crop_resp = client.post(
         "/api/aplose/campaigns/test_camp/crop-to-training",

@@ -9,7 +9,7 @@ const LAB_MODES = [
   { id: 'tabular', label: 'Tabular & Behavior ML', icon: Table },
 ]
 
-export default function LabTab({ taxonId, status, onRefreshStatus }) {
+export default function LabTab({ taxonId, status, onRefreshStatus, projectTrainingMetrics = null }) {
   const [subMode, setSubMode] = useState('acoustic')
   const [mlStatus, setMlStatus] = useState(null)
 
@@ -377,6 +377,60 @@ export default function LabTab({ taxonId, status, onRefreshStatus }) {
     <div className="space-y-5">
       {error && (
         <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800">{error}</div>
+      )}
+      {projectTrainingMetrics?.metrics && (
+        <section className="panel space-y-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-semibold">Project Few-Shot Training · Round {projectTrainingMetrics.round}</h2>
+              <p className="text-[11px] text-zinc-500">
+                Seed {projectTrainingMetrics.metrics.seed} · {projectTrainingMetrics.metrics.evaluation_split} split · {projectTrainingMetrics.metrics.embedding_count} training slices
+              </p>
+            </div>
+            <div className="flex gap-4 font-mono text-xs">
+              <span>Macro-F1 {projectTrainingMetrics.metrics.macro_f1}</span>
+              <span>PR-AUC {projectTrainingMetrics.metrics.macro_pr_auc ?? 'n/a'}</span>
+            </div>
+          </div>
+          <div className="grid gap-3 lg:grid-cols-2">
+            <PlotlyChart
+              className="h-52 w-full"
+              data={[{
+                type: 'heatmap',
+                x: projectTrainingMetrics.metrics.classes,
+                y: projectTrainingMetrics.metrics.classes,
+                z: projectTrainingMetrics.metrics.confusion_matrix,
+                colorscale: 'Blues',
+                showscale: false,
+              }]}
+              layout={{ xaxis: { title: 'Predicted' }, yaxis: { title: 'Actual', autorange: 'reversed' } }}
+            />
+            <div className="space-y-2">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-zinc-200 text-zinc-500">
+                  <tr><th className="py-1 pr-2">Class</th><th className="py-1 pr-2">Precision</th><th className="py-1 pr-2">Recall</th><th className="py-1">F1</th></tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100 font-mono tabular-nums">
+                  {projectTrainingMetrics.metrics.per_class.map((row) => (
+                    <tr key={row.class}>
+                      <td className="py-1 pr-2 font-sans">{row.class}</td>
+                      <td className="py-1 pr-2">{row.precision}</td>
+                      <td className="py-1 pr-2">{row.recall}</td>
+                      <td className="py-1">{row.f1}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {projectTrainingMetrics.history?.length > 1 && (
+                <div className="text-[11px] text-zinc-500">
+                  Prior rounds: {projectTrainingMetrics.history.slice(0, -1).map((round) => (
+                    `${round.architecture} F1 ${round.metrics.macro_f1}`
+                  )).join(' · ')}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
       )}
 
       <div className="grid gap-3 sm:grid-cols-4">

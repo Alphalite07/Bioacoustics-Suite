@@ -31,6 +31,71 @@ def _tkeo(x: np.ndarray) -> np.ndarray:
     return np.abs(psi)
 
 
+def _click_envelope(y: np.ndarray, sr: int, highpass_hz: float = 5000.0) -> np.ndarray:
+    """Return a smoothed TKEO envelope for a mono signal."""
+    signal = np.asarray(y, dtype=np.float32)
+    if signal.ndim > 1:
+        signal = np.mean(signal, axis=0)
+    effective_highpass = min(highpass_hz, sr * 0.35) if sr > 4000 else 0.0
+    filtered = _highpass(signal, sr, effective_highpass)
+    energy = _tkeo(filtered)
+    window = max(3, int(sr * 0.0004))
+    return np.convolve(
+        energy, np.ones(window, dtype=np.float32) / window, mode="same"
+    )
+
+
+def _click_noise_statistics(envelope: np.ndarray) -> tuple[float, float, float]:
+    stride = max(1, len(envelope) // 200_000)
+    sampled = envelope[::stride]
+    median = float(np.median(sampled))
+    robust_std = 1.4826 * (float(np.median(np.abs(sampled - median))) + 1e-12)
+    return median, robust_std, float(np.max(envelope))
+
+
+def _click_peak_indices(
+    envelope: np.ndarray,
+    sr: int,
+    *,
+    median: float,
+    robust_std: float,
+    maximum: float,
+    min_ici_ms: float = 2.0,
+    threshold_sigma: float = 6.0,
+) -> np.ndarray:
+    """Find impulsive peaks while rejecting repeated peaks in sustained tonal energy."""
+    if len(envelope) < 3 or sr <= 0 or maximum <= 0:
+        return np.empty(0, dtype=np.int64)
+
+    height_threshold = max(
+        median + threshold_sigma * robust_std,
+        maximum * 0.08,
+    )
+    min_distance = max(1, int(sr * (min_ici_ms / 1000.0)))
+    prominence_window = max(3, int(round(sr * 0.02)) | 1)
+    peaks, properties = find_peaks(
+        envelope,
+        height=height_threshold,
+        distance=min_distance,
+        prominence=0.0,
+        wlen=prominence_window,
+    )
+    if len(peaks) == 0:
+        return peaks
+
+    # Increase the transientness requirement with the measured robust noise-to-peak ratio.
+    # This rejects low-prominence oscillations in sustained tones without a fixed amplitude
+    # cutoff that would discard genuine weak clicks in quieter recordings.
+    noise_ratio = robust_std / maximum
+    min_prominence_ratio = float(
+        np.clip(0.12 + 0.4 * np.log10(1.0 + 10_000.0 * noise_ratio), 0.12, 0.8)
+    )
+    ratios = properties["prominences"] / np.maximum(
+        properties["peak_heights"], np.finfo(np.float32).tiny
+    )
+    return peaks[ratios >= min_prominence_ratio]
+
+
 def detect_dolphin_clicks(
     y: np.ndarray,
     sr: int,
@@ -43,6 +108,8 @@ def detect_dolphin_clicks(
     Detect broadband echolocation clicks via TKEO + adaptive MAD threshold,
     compute Inter-Click Intervals (ICI), terminal feeding buzzes, and per-click spectral peaks.
     """
+    if sr <= 0:
+        raise ValueError("Sample rate must be a positive integer.")
     y_arr = np.asarray(y, dtype=np.float32)
     if y_arr.ndim > 1:
         y_arr = np.mean(y_arr, axis=0)
@@ -59,25 +126,19 @@ def detect_dolphin_clicks(
             "waveform_preview": {"times": [], "amplitudes": []},
         }
 
-    # Adapt highpass if sample rate is below 12 kHz
     eff_hp = min(highpass_hz, sr * 0.35) if sr > 4000 else 0.0
     y_hp = _highpass(y_arr, sr, eff_hp)
-
-    energy = _tkeo(y_hp)
-    win = max(3, int(sr * 0.0004))
-    kernel = np.ones(win, dtype=np.float32) / win
-    env = np.convolve(energy, kernel, mode="same")
-
-    # Fast strided robust noise floor via MAD (avoids sorting 100M+ elements on huge files)
-    mad_stride = max(1, len(env) // 200000)
-    env_sub = env[::mad_stride]
-    med = float(np.median(env_sub))
-    mad = float(np.median(np.abs(env_sub - med))) + 1e-12
-    robust_std = 1.4826 * mad
-    height_thresh = max(med + threshold_sigma * robust_std, float(np.max(env)) * 0.08)
-
-    min_dist = max(1, int(sr * (min_ici_ms / 1000.0)))
-    peaks, _ = find_peaks(env, height=height_thresh, distance=min_dist)
+    env = _click_envelope(y_arr, sr, highpass_hz)
+    med, robust_std, max_env = _click_noise_statistics(env)
+    peaks = _click_peak_indices(
+        env,
+        sr,
+        median=med,
+        robust_std=robust_std,
+        maximum=max_env,
+        min_ici_ms=min_ici_ms,
+        threshold_sigma=threshold_sigma,
+    )
 
     click_times = peaks / float(sr)
     icis_ms = [round(float((click_times[i] - click_times[i - 1]) * 1000.0), 2) for i in range(1, len(click_times))]

@@ -30,6 +30,9 @@ behavior_data/*
 *.mp4
 *.avi
 *.wav
+*.flac
+!tests/fixtures/*.wav
+!tests/fixtures/*.flac
 __pycache__/
 .pytest_cache/
 runs/

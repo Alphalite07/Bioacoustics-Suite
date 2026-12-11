@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import csv
+import hashlib
 import io
 import json
 import os
@@ -18,12 +20,12 @@ import librosa
 import numpy as np
 import pandas as pd
 import soundfile as sf
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile, WebSocket
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .aplose import (
     add_annotation,
@@ -53,7 +55,7 @@ from .config import (
     get_model_path_for_taxon,
     get_resource_path,
 )
-from .dataset import compile_image_dataset, train_acoustic_model, train_behavior_model
+from .dataset import compile_image_dataset, train_acoustic_model
 from .dolphin import (
     build_raven_selection_table,
     check_external_bioacoustic_backends,
@@ -78,6 +80,9 @@ from .pam_suite import (
     parse_aplose_csv,
     parse_raven_selection_table,
 )
+from . import project as project_store
+from .learning import build_verified_project_splits, train_embedding_probe
+from .manifest import build_run_manifest, sha256_file, write_manifest_record
 from .praat import (
     DATA_DICTIONARY_MARKDOWN,
     analyze_omni_npz_bytes,
@@ -111,7 +116,8 @@ from .universal_ml import (
     train_tabular_model,
     train_visual_model,
 )
-from .vision import (
+from .multimodal.behavior import train_behavior_model
+from .multimodal.vision import (
     analyze_video_kinematics,
     correlate_audio_and_kinematics,
     list_available_vision_models,
@@ -119,8 +125,48 @@ from .vision import (
 
 FRONTEND_DIST = get_resource_path(os.path.join("frontend", "dist"))
 JOBS_ROOT = os.path.join("runs", "api_jobs")
+PROJECT_DB_PATH = os.environ.get("BIOSUITE_PROJECT_DB", os.path.join("runs", "projects.db"))
 LARGE_FILE_WINDOW_SEC = 45.0
 INLINE_AUDIO_B64_MAX_SEC = 20.0
+PROJECT_LTSAS: dict[str, dict[str, Any]] = {}
+PROJECT_LTSAS_LOCK = threading.Lock()
+
+
+def _export_response(
+    content: str | bytes,
+    media_type: str,
+    filename: str,
+    *,
+    input_audio_path: Optional[str] = None,
+    input_audio_sha256: Optional[str] = None,
+    sample_rate: Optional[int] = None,
+    dsp_parameters: Optional[dict[str, Any]] = None,
+    detector_parameters: Optional[dict[str, Any]] = None,
+    hydrophone_sensitivity_db: Optional[float] = None,
+    hydrophone_sensitivity_dbv_re_1uPa: Optional[float] = None,
+    extra: Optional[dict[str, Any]] = None,
+) -> Response:
+    manifest = build_run_manifest(
+        input_audio_path=input_audio_path,
+        input_audio_sha256=input_audio_sha256,
+        sample_rate=sample_rate,
+        dsp_parameters=dsp_parameters,
+        detector_parameters=detector_parameters,
+        hydrophone_sensitivity_db=hydrophone_sensitivity_db,
+        hydrophone_sensitivity_dbv_re_1uPa=hydrophone_sensitivity_dbv_re_1uPa,
+        extra={"export_filename": filename, **(extra or {})},
+    )
+    manifest_id = write_manifest_record(
+        manifest, manifest_root=os.path.join(JOBS_ROOT, "run_manifests")
+    )
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Run-Manifest-URL": f"/api/run-manifests/{manifest_id}",
+        },
+    )
 
 
 async def _save_upload_to_path(uf: UploadFile, dest_path: str) -> str:
@@ -350,6 +396,413 @@ app = FastAPI(
     description="User-trainable multi-taxa bioacoustic classification, Praat physics forensics, WebSocket radar, and wildlife tracking for birds, marine mammals, and terrestrial species.",
 )
 
+
+@app.get("/api/run-manifests/{manifest_id}")
+def get_run_manifest_endpoint(manifest_id: str) -> dict[str, Any]:
+    try:
+        uuid.UUID(manifest_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Run manifest not found.")
+    manifest_path = os.path.join(
+        JOBS_ROOT, "run_manifests", manifest_id, "run_manifest.json"
+    )
+    if not os.path.isfile(manifest_path):
+        raise HTTPException(status_code=404, detail="Run manifest not found.")
+    with open(manifest_path, "r", encoding="utf-8") as source:
+        return json.load(source)
+
+
+class ProjectCreateRequest(BaseModel):
+    name: str
+    root_dir: str
+    hydrophone_sensitivity_db: Optional[float] = None
+    species_preset: str = "marine_cetacean"
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class ProjectLtsaRequest(BaseModel):
+    time_bin_sec: float = 5.0
+    freq_bin_hz: float = 200.0
+    max_freq_hz: Optional[float] = None
+
+
+class ProjectAnnotationCreate(BaseModel):
+    file_id: str
+    start_sec: float
+    end_sec: float
+    min_hz: float = 0.0
+    max_hz: float = 0.0
+    label: str
+    confidence: Optional[float] = Field(None, ge=0.0, le=1.0)
+    source: str = "human"
+    verified_status: str = "pending"
+
+
+class ProjectAnnotationUpdate(BaseModel):
+    verified_status: Optional[str] = None
+    label: Optional[str] = None
+    confidence: Optional[float] = Field(None, ge=0.0, le=1.0)
+
+
+class ProjectRetrainRequest(BaseModel):
+    seed: int = 42
+    val_ratio: float = Field(0.1, ge=0.0, lt=1.0)
+    test_ratio: float = Field(0.1, ge=0.0, lt=1.0)
+    backbone: str = "resnet18"
+
+
+def _run_project_ltsa(
+    project_id: str,
+    job_id: str,
+    request: ProjectLtsaRequest,
+) -> None:
+    job = PROJECT_LTSAS[job_id]
+    try:
+        def _progress(done: int, total: int, filename: str) -> None:
+            with PROJECT_LTSAS_LOCK:
+                job.update(
+                    status="running",
+                    progress=done / max(1, total),
+                    completed_bins=done,
+                    total_bins=total,
+                    message=f"Processing {filename}",
+                )
+
+        metadata = project_store.build_project_ltsa(
+            project_id,
+            os.path.join(JOBS_ROOT, "project_ltsa", job_id),
+            db_path=PROJECT_DB_PATH,
+            time_bin_sec=request.time_bin_sec,
+            freq_bin_hz=request.freq_bin_hz,
+            max_freq_hz=request.max_freq_hz,
+            progress_callback=_progress,
+        )
+        with PROJECT_LTSAS_LOCK:
+            job.update(status="completed", progress=1.0, metadata=metadata, message="LTSA ready.")
+    except Exception as exc:
+        with PROJECT_LTSAS_LOCK:
+            job.update(status="failed", message=str(exc), error=str(exc))
+
+
+def _get_project_ltsa_job(project_id: str, job_id: str) -> dict[str, Any]:
+    with PROJECT_LTSAS_LOCK:
+        job = PROJECT_LTSAS.get(job_id)
+        if not job or job["project_id"] != project_id:
+            raise HTTPException(status_code=404, detail="Project LTSA job not found.")
+        return dict(job)
+
+
+@app.post("/api/projects")
+def create_project_endpoint(
+    req: ProjectCreateRequest, background_tasks: BackgroundTasks
+) -> dict[str, Any]:
+    try:
+        project = project_store.create_project(
+            name=req.name,
+            root_dir=req.root_dir,
+            hydrophone_sensitivity_db=req.hydrophone_sensitivity_db,
+            species_preset=req.species_preset,
+            config=req.config,
+            db_path=PROJECT_DB_PATH,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    background_tasks.add_task(project_store.index_project_audio, project["id"], db_path=PROJECT_DB_PATH)
+    return {"project": project, "indexing": True}
+
+
+@app.get("/api/projects")
+def list_projects_endpoint() -> dict[str, Any]:
+    return {"projects": project_store.list_projects(db_path=PROJECT_DB_PATH)}
+
+
+@app.get("/api/projects/{project_id}")
+def get_project_endpoint(project_id: str) -> dict[str, Any]:
+    try:
+        project = project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return {
+        "project": project,
+        "audio_files": project_store.list_audio_files(project_id, db_path=PROJECT_DB_PATH),
+    }
+
+
+@app.post("/api/projects/{project_id}/video")
+async def attach_project_video_endpoint(
+    project_id: str,
+    file: UploadFile = File(...),
+    video_offset_sec: float = Form(0.0),
+) -> dict[str, Any]:
+    try:
+        project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    filename = os.path.basename(file.filename or "deployment.mp4")
+    extension = os.path.splitext(filename)[1].lower()
+    if extension not in {".mp4", ".mov", ".avi", ".mkv", ".webm"}:
+        raise HTTPException(status_code=400, detail="Unsupported video extension.")
+    video_dir = os.path.join(JOBS_ROOT, "project_videos", project_id)
+    os.makedirs(video_dir, exist_ok=True)
+    video_path = os.path.join(video_dir, f"{uuid.uuid4().hex}{extension}")
+    try:
+        with open(video_path, "wb") as target:
+            while chunk := await file.read(1024 * 1024):
+                target.write(chunk)
+        project = project_store.attach_project_video(
+            project_id,
+            video_path,
+            video_offset_sec=video_offset_sec,
+            db_path=PROJECT_DB_PATH,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        if os.path.exists(video_path):
+            os.remove(video_path)
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"project": project, "video_url": f"/api/projects/{project_id}/video"}
+
+
+@app.get("/api/projects/{project_id}/video")
+def get_project_video_endpoint(project_id: str) -> FileResponse:
+    try:
+        project = project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    video_path = project.get("video_path")
+    if not video_path or not os.path.isfile(video_path):
+        raise HTTPException(status_code=404, detail="Project video is not attached.")
+    return FileResponse(video_path)
+
+
+@app.post("/api/projects/{project_id}/video/analyze")
+def analyze_project_video_endpoint(
+    project_id: str,
+    conf: float = Form(0.5),
+    model_path: str = Form(DEFAULT_VISION_MODEL),
+) -> dict[str, Any]:
+    try:
+        project = project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    video_path = project.get("video_path")
+    if not video_path or not os.path.isfile(video_path):
+        raise HTTPException(status_code=404, detail="Project video is not attached.")
+    return _queue_vision_job(video_path, os.path.basename(video_path), conf, model_path)
+
+
+@app.get("/api/projects/{project_id}/annotations")
+def list_project_annotations_endpoint(
+    project_id: str,
+    file_id: Optional[str] = Query(None),
+    verified_status: Optional[str] = Query(None),
+) -> dict[str, Any]:
+    try:
+        project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+        annotations = project_store.list_project_annotations(
+            project_id,
+            file_id=file_id,
+            verified_status=verified_status,
+            db_path=PROJECT_DB_PATH,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return {"annotations": annotations}
+
+
+@app.post("/api/projects/{project_id}/annotations")
+def create_project_annotation_endpoint(
+    project_id: str, req: ProjectAnnotationCreate
+) -> dict[str, Any]:
+    try:
+        result = project_store.create_project_annotation(
+            project_id=project_id,
+            file_id=req.file_id,
+            start_sec=req.start_sec,
+            end_sec=req.end_sec,
+            min_hz=req.min_hz,
+            max_hz=req.max_hz,
+            label=req.label,
+            confidence=req.confidence,
+            source=req.source,
+            verified_status=req.verified_status,
+            db_path=PROJECT_DB_PATH,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"annotation": result}
+
+
+@app.patch("/api/projects/{project_id}/annotations/{annotation_id}")
+def update_project_annotation_endpoint(
+    project_id: str, annotation_id: str, req: ProjectAnnotationUpdate
+) -> dict[str, Any]:
+    try:
+        updated = project_store.update_project_annotation(
+            project_id,
+            annotation_id,
+            verified_status=req.verified_status,
+            label=req.label,
+            confidence=req.confidence,
+            db_path=PROJECT_DB_PATH,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"annotation": updated}
+
+
+@app.delete("/api/projects/{project_id}/annotations/{annotation_id}")
+def delete_project_annotation_endpoint(project_id: str, annotation_id: str) -> dict[str, Any]:
+    if not project_store.delete_project_annotation(
+        project_id, annotation_id, db_path=PROJECT_DB_PATH
+    ):
+        raise HTTPException(status_code=404, detail="Project annotation not found.")
+    return {"deleted": True, "id": annotation_id}
+
+
+@app.post("/api/projects/{project_id}/active-learning/retrain")
+def retrain_project_probe(
+    project_id: str, req: ProjectRetrainRequest
+) -> dict[str, Any]:
+    try:
+        project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+        round_number = len(
+            project_store.list_project_model_runs(project_id, db_path=PROJECT_DB_PATH)
+        ) + 1
+        data_dir = os.path.join(
+            JOBS_ROOT, "project_training", project_id, f"round_{round_number:02d}", "dataset"
+        )
+        output_dir = os.path.dirname(data_dir)
+        split_info = build_verified_project_splits(
+            project_id,
+            data_dir,
+            db_path=PROJECT_DB_PATH,
+            seed=req.seed,
+            val_ratio=req.val_ratio,
+            test_ratio=req.test_ratio,
+        )
+        metrics = train_embedding_probe(
+            data_dir=data_dir,
+            output_dir=output_dir,
+            backbone=req.backbone,
+            seed=req.seed,
+        )
+        run = project_store.record_project_model_run(
+            project_id=project_id,
+            architecture=f"embedding_probe:{req.backbone}",
+            seed=req.seed,
+            metrics=metrics,
+            checkpoint_path=metrics["model_path"],
+            manifest={"round": round_number, "split": split_info},
+            db_path=PROJECT_DB_PATH,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {
+        "round": round_number,
+        "split": split_info,
+        "metrics": metrics,
+        "run": run,
+        "history": project_store.list_project_model_runs(
+            project_id, db_path=PROJECT_DB_PATH
+        ),
+    }
+
+
+@app.post("/api/projects/{project_id}/index")
+def index_project_endpoint(project_id: str, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    try:
+        project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    background_tasks.add_task(project_store.index_project_audio, project_id, db_path=PROJECT_DB_PATH)
+    return {"project_id": project_id, "indexing": True}
+
+
+@app.get("/api/projects/{project_id}/files/{file_id}/slice")
+def get_project_audio_slice(
+    project_id: str,
+    file_id: str,
+    start_sec: float = Query(..., ge=0),
+    duration_sec: float = Query(..., gt=0, le=30),
+) -> Response:
+    try:
+        samples, sample_rate = project_store.read_audio_slice(
+            project_id,
+            file_id,
+            start_sec,
+            duration_sec,
+            db_path=PROJECT_DB_PATH,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    output = io.BytesIO()
+    sf.write(output, samples, sample_rate, format="WAV")
+    return Response(
+        content=output.getvalue(),
+        media_type="audio/wav",
+        headers={"X-Sample-Rate": str(sample_rate)},
+    )
+
+
+@app.post("/api/projects/{project_id}/ltsa")
+def start_project_ltsa(
+    project_id: str,
+    request: ProjectLtsaRequest,
+    background_tasks: BackgroundTasks,
+) -> dict[str, Any]:
+    try:
+        project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    job_id = uuid.uuid4().hex[:12]
+    PROJECT_LTSAS[job_id] = {
+        "job_id": job_id,
+        "project_id": project_id,
+        "status": "queued",
+        "progress": 0.0,
+        "message": "Queued project LTSA.",
+    }
+    background_tasks.add_task(_run_project_ltsa, project_id, job_id, request)
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.get("/api/projects/{project_id}/ltsa/{job_id}")
+def get_project_ltsa(project_id: str, job_id: str) -> dict[str, Any]:
+    job = _get_project_ltsa_job(project_id, job_id)
+    if job["status"] != "completed":
+        return {key: value for key, value in job.items() if key != "metadata"}
+    preview = project_store.read_project_ltsa_preview(job["metadata"])
+    preview["file_map"] = [
+        {key: value for key, value in item.items() if key != "file_path"}
+        for item in preview["file_map"]
+    ]
+    return {"job_id": job_id, "status": "completed", **preview}
+
+
+@app.websocket("/ws/projects/ltsa/{job_id}")
+async def project_ltsa_websocket(websocket: WebSocket, job_id: str) -> None:
+    await websocket.accept()
+    try:
+        while True:
+            with PROJECT_LTSAS_LOCK:
+                job = PROJECT_LTSAS.get(job_id)
+                payload = dict(job) if job else {"status": "failed", "error": "Job not found."}
+            payload.pop("metadata", None)
+            await websocket.send_json(payload)
+            if payload["status"] in ("completed", "failed"):
+                return
+            await asyncio.sleep(0.5)
+    except WebSocketDisconnect:
+        return
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -521,6 +974,7 @@ async def analyze_media(
     tmp_up = os.path.join(JOBS_ROOT, f"media_up_{uuid.uuid4().hex}{ext or '.wav'}")
     try:
         await _save_upload_to_path(file, tmp_up)
+        input_audio_sha256 = sha256_file(tmp_up)
         y, sr, _, scope = _load_audio_from_path(tmp_up, filename, mono=True)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not decode audio: {exc}")
@@ -554,6 +1008,13 @@ async def analyze_media(
         "segments": payload["segments"],
         "y": y,
         "sr": int(sr),
+        "input_audio_sha256": input_audio_sha256,
+        "detector_parameters": {
+            "silence_thresh": silence_thresh,
+            "min_length": min_length,
+            "min_conf": min_conf,
+            "reduce_noise": reduce_noise,
+        },
     }
     if not payload.get("clean_audio_b64"):
         payload["clean_audio_b64"] = f"/api/media/jobs/{job_id}/audio"
@@ -635,10 +1096,14 @@ def download_media_csv(job_id: str) -> Response:
             ]
         )
 
-    return Response(
-        content=out.getvalue(),
-        media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="bioacoustics_{job_id}.csv"'},
+    return _export_response(
+        out.getvalue(),
+        "text/csv",
+        f"bioacoustics_{job_id}.csv",
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sr"),
+        detector_parameters=job.get("detector_parameters"),
+        extra={"job_id": job_id, "taxon": job.get("taxon")},
     )
 
 
@@ -650,10 +1115,14 @@ def download_media_textgrid(job_id: str) -> Response:
     segs = job["segments"]
     dur = max([float(s.get("end_sec", 0.0)) for s in segs], default=1.0)
     tg = export_praat_textgrid(segs, total_duration=dur, tier_name="segments")
-    return Response(
-        content=tg,
-        media_type="text/plain; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="bioacoustics_{job_id}.TextGrid"'},
+    return _export_response(
+        tg,
+        "text/plain; charset=utf-8",
+        f"bioacoustics_{job_id}.TextGrid",
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sr"),
+        detector_parameters=job.get("detector_parameters"),
+        extra={"job_id": job_id, "taxon": job.get("taxon"), "export_type": "praat_textgrid"},
     )
 
 
@@ -705,6 +1174,7 @@ async def analyze_forensics(
             "filename": filename,
             "npz_bytes": raw_bytes,
             "report": npz_res["report"],
+            "input_archive_sha256": hashlib.sha256(raw_bytes).hexdigest(),
         }
         return {"kind": "npz", "job_id": job_id, **npz_res}
 
@@ -712,6 +1182,7 @@ async def analyze_forensics(
     tmp_up = os.path.join(JOBS_ROOT, f"forensics_{uuid.uuid4().hex}{ext or '.wav'}")
     try:
         await _save_upload_to_path(file, tmp_up)
+        input_audio_sha256 = sha256_file(tmp_up)
         y, sr, _, scope = _load_audio_from_path(tmp_up, filename, mono=True)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to decode audio: {exc}")
@@ -743,6 +1214,16 @@ async def analyze_forensics(
         "report": report,
         "duration_sec": dur,
         "summary": praat_res["summary"],
+        "sample_rate": int(sr),
+        "input_audio_sha256": input_audio_sha256,
+        "dsp_parameters": {
+            "fmax_hz": fmax,
+            "cmap": cmap,
+            "calibrate_spl": calibrate_spl,
+            "sensitivity_dbv": sensitivity_dbv,
+            "preamp_gain_db": preamp_gain_db,
+        },
+        "hydrophone_sensitivity_dbv_re_1uPa": sensitivity_dbv if calibrate_spl else None,
     }
     record_job_history(
         job_id,
@@ -781,10 +1262,15 @@ def download_forensics_textgrid(job_id: str) -> Response:
         tier_name="praat_forensics",
     )
     base = job["filename"]
-    return Response(
-        content=tg,
-        media_type="text/plain; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{base}.TextGrid"'},
+    return _export_response(
+        tg,
+        "text/plain; charset=utf-8",
+        f"{base}.TextGrid",
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sample_rate"),
+        dsp_parameters=job.get("dsp_parameters"),
+        hydrophone_sensitivity_dbv_re_1uPa=job.get("hydrophone_sensitivity_dbv_re_1uPa"),
+        extra={"export_type": "praat_textgrid", "filename": base},
     )
 
 
@@ -794,10 +1280,15 @@ def download_forensics_npz(job_id: str) -> Response:
     if not job:
         raise HTTPException(status_code=404, detail="Forensics job expired or not found.")
     base = job["filename"]
-    return Response(
-        content=job["npz_bytes"],
-        media_type="application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{base}_omni.npz"'},
+    return _export_response(
+        job["npz_bytes"],
+        "application/octet-stream",
+        f"{base}_omni.npz",
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sample_rate"),
+        dsp_parameters=job.get("dsp_parameters"),
+        hydrophone_sensitivity_dbv_re_1uPa=job.get("hydrophone_sensitivity_dbv_re_1uPa"),
+        extra={"export_type": "praat_omni_npz", "filename": base},
     )
 
 
@@ -1020,6 +1511,7 @@ async def analyze_dolphin_audio(
     tmp_up = os.path.join(JOBS_ROOT, f"dolphin_{uuid.uuid4().hex}{ext or '.wav'}")
     try:
         await _save_upload_to_path(file, tmp_up)
+        input_audio_sha256 = sha256_file(tmp_up)
         y_raw, sr_int, full_dur, scope = _load_audio_from_path(tmp_up, filename, mono=False)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to decode hydrophone audio: {exc}")
@@ -1102,6 +1594,17 @@ async def analyze_dolphin_audio(
         "time_expansion": time_expansion,
         "y": y,
         "sr": sr_int,
+        "input_audio_sha256": input_audio_sha256,
+        "detector_parameters": {
+            "click_highpass_hz": click_highpass_hz,
+            "min_ici_ms": min_ici_ms,
+            "threshold_sigma": threshold_sigma,
+            "buzz_threshold_ms": buzz_threshold_ms,
+            "whistle_fmin_hz": whistle_fmin_hz,
+            "whistle_fmax_hz": whistle_fmax_hz,
+            "snr_percentile": snr_percentile,
+        },
+        "hydrophone_sensitivity_dbv_re_1uPa": sensitivity_dbv if calibrate_spl else None,
     }
     native_src = _audio_src_or_url(y, sr_int, f"/api/dolphin/jobs/{job_id}/audio?mode=native", slowdown_factor=1.0)
     expanded_src = _audio_src_or_url(y, sr_int, f"/api/dolphin/jobs/{job_id}/audio?mode=expanded", slowdown_factor=time_expansion)
@@ -1155,10 +1658,15 @@ def download_dolphin_raven(job_id: str) -> Response:
     if not job:
         raise HTTPException(status_code=404, detail="Dolphin job not found.")
     base = job["filename"]
-    return Response(
-        content=job["raven_tsv"],
-        media_type="text/tab-separated-values; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{base}_raven_selections.txt"'},
+    return _export_response(
+        job["raven_tsv"],
+        "text/tab-separated-values; charset=utf-8",
+        f"{base}_raven_selections.txt",
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sr"),
+        detector_parameters=job.get("detector_parameters"),
+        hydrophone_sensitivity_dbv_re_1uPa=job.get("hydrophone_sensitivity_dbv_re_1uPa"),
+        extra={"job_id": job_id, "export_type": "raven_selection_table"},
     )
 
 
@@ -1173,10 +1681,15 @@ def download_dolphin_clicks_csv(job_id: str) -> Response:
     for c in job["clicks"]:
         writer.writerow([c["id"], c["time_sec"], c["amplitude"], c["peak_freq_khz"], c["centroid_khz"], c["ici_ms"], c["type"]])
     base = job["filename"]
-    return Response(
-        content=out.getvalue(),
-        media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{base}_clicks.csv"'},
+    return _export_response(
+        out.getvalue(),
+        "text/csv",
+        f"{base}_clicks.csv",
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sr"),
+        detector_parameters=job.get("detector_parameters"),
+        hydrophone_sensitivity_dbv_re_1uPa=job.get("hydrophone_sensitivity_dbv_re_1uPa"),
+        extra={"job_id": job_id, "export_type": "click_detections"},
     )
 
 
@@ -1191,10 +1704,15 @@ def download_dolphin_whistles_csv(job_id: str) -> Response:
     for w in job["whistles"]:
         writer.writerow([w["id"], w["start_sec"], w["end_sec"], w["duration_ms"], w["start_freq_hz"], w["end_freq_hz"], w["min_freq_hz"], w["max_freq_hz"], w["mean_freq_hz"], w["freq_range_hz"], w["inflections"], w["sweep_shape"]])
     base = job["filename"]
-    return Response(
-        content=out.getvalue(),
-        media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{base}_whistles.csv"'},
+    return _export_response(
+        out.getvalue(),
+        "text/csv",
+        f"{base}_whistles.csv",
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sr"),
+        detector_parameters=job.get("detector_parameters"),
+        hydrophone_sensitivity_dbv_re_1uPa=job.get("hydrophone_sensitivity_dbv_re_1uPa"),
+        extra={"job_id": job_id, "export_type": "whistle_detections"},
     )
 
 
@@ -1226,10 +1744,15 @@ def download_dolphin_textgrid(job_id: str) -> Response:
         tier_name="cetacean_detections",
     )
     base = job["filename"]
-    return Response(
-        content=tg,
-        media_type="text/plain; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{base}.TextGrid"'},
+    return _export_response(
+        tg,
+        "text/plain; charset=utf-8",
+        f"{base}.TextGrid",
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sr"),
+        detector_parameters=job.get("detector_parameters"),
+        hydrophone_sensitivity_dbv_re_1uPa=job.get("hydrophone_sensitivity_dbv_re_1uPa"),
+        extra={"job_id": job_id, "export_type": "praat_textgrid"},
     )
 
 
@@ -1400,6 +1923,9 @@ async def run_unified_pipeline(
                 "file_map": ltsa_res["file_map"],
                 "npz_bytes": ltsa_npz_bytes(ltsa_res),
                 "temp_dir": ltsa_dir,
+                "sample_rate": ltsa_res.get("sample_rate"),
+                "time_bin_sec": ltsa_res.get("time_bin_sec"),
+                "freq_bin_hz": ltsa_res.get("freq_bin_hz"),
             }
             ltsa_mat = np.asarray(ltsa_res.get("ltsa_db", []), dtype=np.float32)
             ltsa_times = ltsa_res.get("times", [])
@@ -1780,6 +2306,9 @@ async def build_ltsa(
         "file_map": res["file_map"],
         "npz_bytes": npz_bytes,
         "temp_dir": temp_dir,
+        "sample_rate": res.get("sample_rate"),
+        "time_bin_sec": res.get("time_bin_sec"),
+        "freq_bin_hz": res.get("freq_bin_hz"),
     }
     unique_names = sorted({m["filename"] for m in res["file_map"]})
     actogram = compute_diel_actogram([{"filename": fn, "value": 1.0} for fn in unique_names])
@@ -1890,6 +2419,8 @@ async def load_existing_ltsa_npz(file: UploadFile = File(...)) -> dict[str, Any]
         "file_map": [],
         "npz_bytes": raw_bytes,
         "temp_dir": None,
+        "sample_rate": res.get("sample_rate"),
+        "input_archive_sha256": hashlib.sha256(raw_bytes).hexdigest(),
     }
     return {
         "job_id": job_id,
@@ -1959,10 +2490,17 @@ def download_ltsa_npz(job_id: str) -> Response:
     job = state.ltsa_jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="LTSA job not found or expired.")
-    return Response(
-        content=job["npz_bytes"],
-        media_type="application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="deployment_{job_id}.ltsa.npz"'},
+    return _export_response(
+        job["npz_bytes"],
+        "application/octet-stream",
+        f"deployment_{job_id}.ltsa.npz",
+        input_audio_sha256=job.get("input_archive_sha256"),
+        sample_rate=job.get("sample_rate"),
+        dsp_parameters={
+            "time_bin_sec": job.get("time_bin_sec"),
+            "freq_bin_hz": job.get("freq_bin_hz"),
+        },
+        extra={"job_id": job_id, "export_type": "ltsa_npz", "file_map": job.get("file_map", [])},
     )
 
 
@@ -2124,20 +2662,22 @@ def remove_aplose_annotation(campaign: str, ann_id: str) -> dict[str, Any]:
 @app.get("/api/aplose/campaigns/{campaign}/export/csv")
 def export_aplose_campaign_csv(campaign: str) -> Response:
     anns = load_campaign_annotations(campaign)
-    return Response(
-        content=export_aplose_csv(anns),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{campaign}_aplose.csv"'},
+    return _export_response(
+        export_aplose_csv(anns),
+        "text/csv; charset=utf-8",
+        f"{campaign}_aplose.csv",
+        extra={"campaign": campaign, "annotation_count": len(anns), "export_type": "aplose_csv"},
     )
 
 
 @app.get("/api/aplose/campaigns/{campaign}/export/raven")
 def export_aplose_campaign_raven(campaign: str) -> Response:
     anns = load_campaign_annotations(campaign)
-    return Response(
-        content=export_aplose_raven_tsv(anns),
-        media_type="text/tab-separated-values; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{campaign}_raven.txt"'},
+    return _export_response(
+        export_aplose_raven_tsv(anns),
+        "text/tab-separated-values; charset=utf-8",
+        f"{campaign}_raven.txt",
+        extra={"campaign": campaign, "annotation_count": len(anns), "export_type": "raven_selection_table"},
     )
 
 
@@ -2318,10 +2858,16 @@ def export_aplose_textgrid(
         anns = [a for a in anns if a.get("filename") == filename]
     dur = max([float(a.get("end_time", 0.0)) for a in anns], default=1.0)
     tg = export_praat_textgrid(anns, total_duration=dur, tier_name=campaign)
-    return Response(
-        content=tg,
-        media_type="text/plain; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{campaign}.TextGrid"'},
+    return _export_response(
+        tg,
+        "text/plain; charset=utf-8",
+        f"{campaign}.TextGrid",
+        extra={
+            "campaign": campaign,
+            "annotation_count": len(anns),
+            "filename_filter": filename,
+            "export_type": "praat_textgrid",
+        },
     )
 
 
@@ -2686,24 +3232,30 @@ async def start_vision_job(
     conf: float = Form(0.5),
     model_path: str = Form(DEFAULT_VISION_MODEL),
 ) -> dict[str, Any]:
+    ext = os.path.splitext(file.filename or "video.mp4")[1].lower() or ".mp4"
+    input_dir = os.path.join(JOBS_ROOT, "vision_uploads")
+    os.makedirs(input_dir, exist_ok=True)
+    in_path = os.path.join(input_dir, f"{uuid.uuid4().hex}{ext}")
+    with open(in_path, "wb") as f:
+        while chunk := await file.read(1024 * 1024):
+            f.write(chunk)
+    return _queue_vision_job(in_path, file.filename or os.path.basename(in_path), conf, model_path)
+
+
+def _queue_vision_job(
+    in_path: str, filename: str, conf: float, model_path: str
+) -> dict[str, Any]:
     if model_path != DEFAULT_VISION_MODEL and not os.path.exists(model_path):
         raise HTTPException(status_code=404, detail=f"Missing vision model '{model_path}'.")
 
     job_id = uuid.uuid4().hex[:12]
     job_dir = os.path.join(JOBS_ROOT, f"vision_{job_id}")
     os.makedirs(job_dir, exist_ok=True)
-
-    ext = os.path.splitext(file.filename or "video.mp4")[1].lower() or ".mp4"
-    in_path = os.path.join(job_dir, f"input{ext}")
     out_vid = os.path.join(job_dir, "annotated.mp4")
     out_npy = os.path.join(job_dir, "trajectory.npy")
-
-    with open(in_path, "wb") as f:
-        f.write(await file.read())
-
     state.vision_jobs[job_id] = {
         "job_id": job_id,
-        "filename": file.filename,
+        "filename": filename,
         "status": "running",
         "progress": 0.05,
         "message": "Queued tracking pipeline...",

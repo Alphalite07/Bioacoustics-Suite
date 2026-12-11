@@ -1,0 +1,24 @@
+services:
+  biosuite:
+    build: .
+    ports:
+      - "${BIOSUITE_BIND:-127.0.0.1}:${BIOSUITE_PORT:-8000}:8000"
+    environment:
+      BIOSUITE_PROJECT_DB: /app/data/projects.db
+      BIOSUITE_ALLOW_WEIGHT_DOWNLOAD: "0"
+    volumes:
+      - biosuite-data:/app/data
+      - biosuite-runs:/app/runs
+      - biosuite-audio:/app/raw_audio
+      - biosuite-images:/app/raw_images
+      - biosuite-models:/app/models
+      - biosuite-behavior:/app/behavior_data
+    restart: unless-stopped
+
+volumes:
+  biosuite-data:
+  biosuite-runs:
+  biosuite-audio:
+  biosuite-images:
+  biosuite-models:
+  biosuite-behavior:

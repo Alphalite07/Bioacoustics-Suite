@@ -15,6 +15,7 @@ import librosa
 import numpy as np
 import soundfile as sf
 from scipy.signal import welch
+from .manifest import sha256_file, write_run_manifest
 
 LOGGER_PATH = os.path.join("annotations", "triton_logger.json")
 
@@ -167,6 +168,27 @@ def save_ltsa_npz(ltsa_result: dict[str, Any], output_path: str) -> str:
         times=np.array(ltsa_result["times"], dtype=np.float64),
         freqs=np.array(ltsa_result["freqs"], dtype=np.float64),
         sample_rate=np.array([ltsa_result["sample_rate"]], dtype=np.int64),
+    )
+    inputs = []
+    for path in sorted({item["file_path"] for item in ltsa_result.get("file_map", [])}):
+        if os.path.isfile(path):
+            inputs.append(
+                {
+                    "path": os.path.realpath(path),
+                    "sha256": sha256_file(path),
+                    "sample_rate": int(sf.info(path).samplerate),
+                }
+            )
+    write_run_manifest(
+        output_path,
+        input_audio_path=inputs[0]["path"] if inputs else None,
+        input_audio_sha256=inputs[0]["sha256"] if inputs else None,
+        sample_rate=inputs[0]["sample_rate"] if inputs else int(ltsa_result["sample_rate"]),
+        dsp_parameters={
+            "time_bin_sec": ltsa_result.get("time_bin_sec"),
+            "freq_bin_hz": ltsa_result.get("freq_bin_hz"),
+        },
+        extra={"export_type": "ltsa_npz", "input_audio_files": inputs},
     )
     return output_path
 
