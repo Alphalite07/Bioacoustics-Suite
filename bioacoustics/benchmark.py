@@ -398,6 +398,15 @@ def _write_benchmark_reports(result: dict[str, Any], output_dir: str) -> dict[st
         "",
         f"Detector: {result['detector']}",
         "",
+    ]
+    if result["mode"] == "synthetic_snr":
+        markdown.append(
+            "Synthetic scenes place strong, well-separated clicks in deterministic noise; "
+            "these scores are an upper bound for detector behaviour, not field performance. "
+            "Use `biosuite benchmark --mode real` with Raven Pro ground truth for thesis claims."
+        )
+        markdown.append("")
+    markdown += [
         "| " + " | ".join(headings) + " |",
         "| " + " | ".join("---" for _ in headings) + " |",
     ]

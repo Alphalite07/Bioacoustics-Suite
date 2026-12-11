@@ -481,6 +481,7 @@
 .wk-export-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
   padding: 4px 6px;
   border: 1px solid var(--wk-border);
@@ -494,6 +495,10 @@
   gap: 6px;
   min-height: 0;
   overflow: auto;
+}
+
+.wk-export-row a {
+  text-decoration: none;
 }
 
 .wk-inspector-body {

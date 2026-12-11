@@ -1,17 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { computeSpectrogram, formatFrequency, monoFrom, parseWav } from './dsp'
 import {
-  buildLtsa as buildLtsaLocally,
-  computeSpectrogram,
-  detectClicks,
-  extractContours,
-  formatFrequency,
-  monoFrom,
-  parseWav,
-  spectrumAt,
-} from './dsp'
-import { PlaybackEngine, decodeAudioFile, exportCanvasPng, exportCanvasSvg } from './engine'
+  PlaybackEngine,
+  decodeAudioFile,
+  encodeWavMono,
+  exportCanvasPng,
+  exportCanvasSvg,
+} from './engine'
 import { paletteFor } from './Plots'
-import { praatForensics } from './praat'
 import {
   AiForensicsWorkspace,
   FullStudioWorkspace,
@@ -32,11 +28,10 @@ export const PRESETS = [
 const SPECIES_PRESETS = {
   dolphin: { label: '96 kHz Dolphin', demo: 'cetacean', highFreq: 96000 / 2, lowFreq: 0, fftSize: 1024, cmap: 'grayscale' },
   avian: { label: 'Avian Song', demo: 'avian', highFreq: 12000, lowFreq: 0, fftSize: 1024, cmap: 'grayscale' },
-  porpoise: { label: 'Porpoise 500 kHz', demo: 'cetacean', highFreq: 250000, lowFreq: 0, fftSize: 512, cmap: 'grayscale' },
-  sperm: { label: 'Sperm Whale', demo: 'cetacean', highFreq: 20000, lowFreq: 0, fftSize: 2048, cmap: 'grayscale' },
 }
 
 const MENUS = ['File', 'Project', 'Deployment', 'Tools', 'Parameters', 'Help']
+const MAX_BROWSER_DECODE_BYTES = 150 * 1024 * 1024
 
 let selectionCounter = 0
 
@@ -50,51 +45,59 @@ function newSelection(values) {
     confidence: null,
     status: 'pending',
     source: 'human',
+    peakFreq: null,
+    peakPower: null,
+    snr: null,
     ...values,
   }
 }
 
-function deriveMeasurements(tile, samples, sampleRate, box) {
-  const lowFreq = Math.max(0, box.lowFreq)
-  const highFreq = Math.max(lowFreq + 1, box.highFreq)
-  const durationSec = Math.max(0.002, box.endTime - box.beginTime)
-  const midTime = (box.beginTime + box.endTime) / 2
-  const spectrum = spectrumAt(samples, sampleRate, midTime, { fftSize: 2048, maxFreq: highFreq * 1.2 })
-  let peakFreq = (lowFreq + highFreq) / 2
-  let peakPower = -120
-  let noise = -120
-  if (spectrum) {
-    let best = -Infinity
-    let noiseAcc = 0
-    let noiseCount = 0
-    spectrum.freqs.forEach((freq, index) => {
-      const power = spectrum.power[index]
-      if (freq >= lowFreq && freq <= highFreq) {
-        if (power > best) {
-          best = power
-          peakFreq = freq
-        }
-      } else if (power > -200) {
-        noiseAcc += power
-        noiseCount += 1
-      }
+function bandForClick(click) {
+  if (click.type === 'buzz_or_burst' || (click.ici_ms != null && click.ici_ms <= 12)) return 'Buzz'
+  const label = click.click_species_class || ''
+  if (label.includes('Porpoise')) return 'NBHF Porpoise'
+  if (label.includes('Delphinid')) return 'Delphinid'
+  if (label.includes('Sperm')) return 'Sperm Whale'
+  const khz = Number(click.peak_freq_khz) || 0
+  if (khz >= 100) return 'NBHF Porpoise'
+  if (khz >= 20) return 'Delphinid'
+  if (khz > 0 && khz <= 15) return 'Sperm Whale'
+  return 'Unclassified'
+}
+
+function mapBackendClicks(analysis) {
+  const clicks = analysis?.clicks_analysis?.clicks || []
+  return clicks.map((click) => ({
+    id: click.id,
+    timeSec: click.time_sec,
+    amplitude: click.amplitude,
+    peakFreqHz: (click.peak_freq_khz || 0) * 1000,
+    centroidHz: (click.centroid_khz || 0) * 1000,
+    iciMs: click.ici_ms,
+    buzz: click.type === 'buzz_or_burst' || (click.ici_ms != null && click.ici_ms <= 12),
+    band: bandForClick(click),
+    bearingDeg: click.bearing_deg,
+    type: click.type,
+    waveform: click.waveform_snippet || [],
+    spectrum: {
+      f: (click.spectrum_khz || []).map((value) => value * 1000),
+      db: click.spectrum_db || [],
+    },
+  }))
+}
+
+function mapBackendContours(analysis) {
+  const whistles = analysis?.whistles_analysis?.whistles || []
+  return whistles
+    .map((whistle) => {
+      const hz = whistle.contour_hz || []
+      if (hz.length < 2) return null
+      return hz.map((frequency, index) => ({
+        t: whistle.start_sec + ((whistle.end_sec - whistle.start_sec) * index) / (hz.length - 1),
+        f: frequency,
+      }))
     })
-    peakPower = best === -Infinity ? -120 : best
-    noise = noiseCount ? noiseAcc / noiseCount : -120
-  }
-  const deltaFreq = highFreq - lowFreq
-  return {
-    beginTime: box.beginTime,
-    endTime: box.endTime,
-    lowFreq,
-    highFreq,
-    deltaTime: durationSec,
-    deltaFreq,
-    peakFreq,
-    peakPower,
-    snr: Math.max(0, peakPower - noise),
-    ...(tile ? {} : {}),
-  }
+    .filter(Boolean)
 }
 
 function loadStoredTheme() {
@@ -112,6 +115,7 @@ export default function Workbench() {
   const [preset, setPreset] = useState('raven')
   const [openMenu, setOpenMenu] = useState(null)
   const [audio, setAudio] = useState(null)
+  const [sourceFile, setSourceFile] = useState(null)
   const [channelMode, setChannelMode] = useState('mix')
   const [view, setView] = useState({ startSec: 0, durationSec: 8, lowFreq: 0, highFreq: 48000 })
   const [spec, setSpecState] = useState({
@@ -119,10 +123,10 @@ export default function Workbench() {
     brightness: 0, contrast: 0, floorDb: -110, ceilingDb: -20, calibration: 165,
   })
   const [settings, setSettingsState] = useState({
-    thresholdSigma: 6, minIciMs: 1.5, tave: 5, dfreq: 200,
+    thresholdSigma: 6, minIciMs: 2, tave: 5, dfreq: 200,
     whistleMinHz: 2000, whistleMaxHz: 30000, gplNu: 2.5,
     minPitch: 80, maxPitch: 1800, backbone: 'resnet18', seed: 42,
-    sensitivity: 165, highpassHz: 500,
+    sensitivity: 165, highpassHz: 5000, retrainMode: 'probe', epochs: 1,
   })
   const [selections, setSelections] = useState([])
   const [activeSelection, setActiveSelection] = useState(-1)
@@ -141,6 +145,7 @@ export default function Workbench() {
   const [project, setProject] = useState(null)
   const [projectFiles, setProjectFiles] = useState([])
   const [activeFileId, setActiveFileId] = useState(null)
+  const [sliceInfo, setSliceInfo] = useState(null)
   const [annotations, setAnnotations] = useState([])
   const [training, setTraining] = useState(null)
   const [trainingBusy, setTrainingBusy] = useState(false)
@@ -148,7 +153,14 @@ export default function Workbench() {
   const [ltsaBusy, setLtsaBusy] = useState(false)
   const [ltsaMessage, setLtsaMessage] = useState('')
   const [sliceDuration, setSliceDuration] = useState(8)
+  const [analysis, setAnalysis] = useState(null)
+  const [analysisBusy, setAnalysisBusy] = useState(false)
+  const [analysisError, setAnalysisError] = useState('')
+  const [analysisJobId, setAnalysisJobId] = useState(null)
+  const [analysisKind, setAnalysisKind] = useState(null)
   const [forensics, setForensics] = useState(null)
+  const [forensicsJobId, setForensicsJobId] = useState(null)
+  const [forensicsBusy, setForensicsBusy] = useState(false)
   const [moduleEnabled, setModuleEnabled] = useState({})
   const [status, setStatus] = useState('')
   const [video, setVideo] = useState({ url: null, tracks: [] })
@@ -164,15 +176,11 @@ export default function Workbench() {
     [audio, channelMode],
   )
 
-  const analysisSamples = useMemo(() => {
-    if (!samples) return null
-    const limit = Math.min(samples.length, Math.round((audio?.sampleRate || 1) * 90))
-    return samples.subarray(0, limit)
-  }, [samples, audio])
-
+  // The spectrogram tile is a rendering transform only; all detections and
+  // measurements come from the Python backend.
   const tile = useMemo(() => {
-    if (!analysisSamples) return null
-    return computeSpectrogram(analysisSamples, audio.sampleRate, {
+    if (!samples) return null
+    return computeSpectrogram(samples, audio.sampleRate, {
       fftSize: spec.fftSize,
       windowName: spec.window,
       overlapPct: spec.overlap,
@@ -181,52 +189,13 @@ export default function Workbench() {
       maxFreq: view.highFreq,
       maxFrames: 1400,
     })
-  }, [analysisSamples, audio, spec.fftSize, spec.window, spec.overlap, view.startSec, view.durationSec, view.highFreq])
+  }, [samples, audio, spec.fftSize, spec.window, spec.overlap, view.startSec, view.durationSec, view.highFreq])
 
+  const clicks = useMemo(() => mapBackendClicks(analysis), [analysis])
   const contours = useMemo(() => {
-    if (!tile || !overlays.whistles) return []
-    return extractContours(tile, {
-      minHz: settings.whistleMinHz,
-      maxHz: Math.min(settings.whistleMaxHz, view.highFreq),
-    })
-  }, [tile, overlays.whistles, settings.whistleMinHz, settings.whistleMaxHz, view.highFreq])
-
-  const clicks = useMemo(() => {
-    if (!analysisSamples) return []
-    return detectClicks(analysisSamples, audio.sampleRate, {
-      thresholdSigma: settings.thresholdSigma,
-      minIciSec: settings.minIciMs / 1000,
-    })
-  }, [analysisSamples, audio, settings.thresholdSigma, settings.minIciMs])
-
-  // Stereo clicks get a TDOA bearing from the inter-channel delay.
-  const bearingClicks = useMemo(() => {
-    if (!audio || audio.channels.length < 2) return clicks
-    const left = audio.channels[0]
-    const right = audio.channels[1]
-    const spacing = 0.5
-    const speed = 1500
-    return clicks.map((click) => {
-      const center = Math.floor(click.timeSec * audio.sampleRate)
-      let bestLag = 0
-      let best = -Infinity
-      for (let lag = -60; lag <= 60; lag += 1) {
-        let sum = 0
-        for (let i = -40; i < 40; i += 1) {
-          const a = left[center + i] || 0
-          const b = right[center + i + lag] || 0
-          sum += a * b
-        }
-        if (sum > best) {
-          best = sum
-          bestLag = lag
-        }
-      }
-      const delay = bestLag / audio.sampleRate
-      const ratio = Math.max(-1, Math.min(1, (delay * speed) / spacing))
-      return { ...click, bearingDeg: Math.acos(ratio) * (180 / Math.PI), delaySec: delay }
-    })
-  }, [clicks, audio])
+    if (!overlays.whistles) return []
+    return mapBackendContours(analysis)
+  }, [analysis, overlays.whistles])
 
   const aiDetections = useMemo(
     () => annotations
@@ -250,7 +219,6 @@ export default function Workbench() {
   const setSpec = useCallback((patch) => setSpecState((current) => ({ ...current, ...patch })), [])
   const setSettings = useCallback((patch) => setSettingsState((current) => ({ ...current, ...patch })), [])
 
-  // Apply the theme to the document root so the legacy CSS tokens still work.
   useEffect(() => {
     const root = document.documentElement
     if (theme === 'dark') root.classList.add('dark')
@@ -263,12 +231,18 @@ export default function Workbench() {
   }, [theme])
 
   useEffect(() => {
-    if (!audio && palette) return
-  }, [audio, palette])
-
-  useEffect(() => {
     if (!engineRef.current) engineRef.current = new PlaybackEngine()
     return () => engineRef.current?.stop()
+  }, [])
+
+  const resetAnalysisState = useCallback(() => {
+    setAnalysis(null)
+    setAnalysisJobId(null)
+    setAnalysisKind(null)
+    setAnalysisError('')
+    setSelectedClick(null)
+    setForensics(null)
+    setForensicsJobId(null)
   }, [])
 
   const adoptAudio = useCallback((decoded) => {
@@ -277,10 +251,9 @@ export default function Workbench() {
     setActiveSelection(-1)
     setCursor(null)
     setPlayhead(0)
-    setSelectedClick(null)
-    setForensics(null)
     setLtsa(null)
-    setBearingMode(decoded.channels.length > 1 ? 'tdoa' : 'amplitude')
+    resetAnalysisState()
+    setBearingMode('amplitude')
     setView({
       startSec: 0,
       durationSec: Math.min(8, Math.max(0.5, decoded.durationSec)),
@@ -289,18 +262,103 @@ export default function Workbench() {
     })
     engineRef.current?.load(decoded.channels, decoded.sampleRate)
     setStatus(`${decoded.name} · ${(decoded.sampleRate / 1000).toFixed(3)} kHz native · ${decoded.durationSec.toFixed(2)} s`)
-  }, [])
+  }, [resetAnalysisState])
+
+  // --- Python detector runs ------------------------------------------------
+
+  const runDetectors = useCallback(async (options = {}) => {
+    const project = options.projectId ?? projectId
+    const fileId = options.fileId ?? activeFileId
+    const uploadFile = options.file ?? sourceFile
+    const durationSec = options.durationSec ?? (audio ? Math.min(30, audio.durationSec) : 0)
+    if (!fileId && !uploadFile) return null
+    setAnalysisBusy(true)
+    setAnalysisError('')
+    try {
+      let payload
+      if (project && fileId) {
+        const response = await fetch(`/api/projects/${project}/files/${fileId}/analyze`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            start_sec: 0,
+            duration_sec: Math.max(0.5, Math.min(30, durationSec)),
+            click_highpass_hz: settings.highpassHz,
+            min_ici_ms: settings.minIciMs,
+            threshold_sigma: settings.thresholdSigma,
+            buzz_threshold_ms: 12,
+            whistle_fmin_hz: settings.whistleMinHz,
+            whistle_fmax_hz: settings.whistleMaxHz,
+            snr_percentile: 82,
+            detect_gpl: true,
+            gpl_nu: settings.gplNu,
+          }),
+        })
+        payload = await response.json()
+        if (!response.ok) throw new Error(payload.detail || 'Detector run failed')
+        setAnalysisKind('project')
+      } else {
+        const form = new FormData()
+        form.append('file', uploadFile)
+        form.append('click_highpass_hz', String(settings.highpassHz))
+        form.append('min_ici_ms', String(settings.minIciMs))
+        form.append('threshold_sigma', String(settings.thresholdSigma))
+        form.append('buzz_threshold_ms', '12')
+        form.append('whistle_fmin_hz', String(settings.whistleMinHz))
+        form.append('whistle_fmax_hz', String(settings.whistleMaxHz))
+        form.append('snr_percentile', '82')
+        form.append('detect_gpl', 'true')
+        form.append('gpl_nu', String(settings.gplNu))
+        form.append('cluster_whistles', 'true')
+        const response = await fetch('/api/analyze/dolphin', { method: 'POST', body: form })
+        payload = await response.json()
+        if (!response.ok) throw new Error(payload.detail || 'Detector run failed')
+        setAnalysisKind('dolphin')
+      }
+      setAnalysis(payload)
+      setAnalysisJobId(payload.job_id || null)
+      const hasBearing = (payload.clicks_analysis?.clicks || []).some(
+        (click) => click.bearing_deg != null,
+      )
+      setBearingMode(hasBearing ? 'tdoa' : 'amplitude')
+      setStatus(
+        `Backend detectors · ${payload.clicks_analysis?.click_count ?? 0} clicks · `
+        + `${payload.whistles_analysis?.whistle_count ?? 0} whistles`,
+      )
+      return payload
+    } catch (error) {
+      setAnalysisError(error.message)
+      setStatus(`Detector run failed: ${error.message}`)
+      return null
+    } finally {
+      setAnalysisBusy(false)
+    }
+  }, [projectId, activeFileId, audio, sourceFile, settings])
+
+  // --- Audio loading -------------------------------------------------------
 
   const loadFile = useCallback(async (file) => {
     if (!file) return
+    if (file.size > MAX_BROWSER_DECODE_BYTES) {
+      setStatus(
+        `File is ${(file.size / 1048576).toFixed(0)} MB. Use Project → open a deployment folder so the backend slices it without browser RAM.`,
+      )
+      return
+    }
     try {
-      setStatus(`Decoding ${file.name}…`)
+      setStatus(`Decoding ${file.name} locally for display…`)
       const decoded = await decodeAudioFile(file)
+      setSourceFile(file)
+      setProjectId(null)
+      setProject(null)
+      setActiveFileId(null)
+      setSliceInfo(null)
       adoptAudio(decoded)
+      await runDetectors({ projectId: null, fileId: null, durationSec: decoded.durationSec, file })
     } catch (error) {
       setStatus(`Could not decode file: ${error.message}`)
     }
-  }, [adoptAudio])
+  }, [adoptAudio, runDetectors])
 
   const loadDemo = useCallback(async (presetKey) => {
     const config = SPECIES_PRESETS[presetKey]
@@ -313,34 +371,93 @@ export default function Workbench() {
       const name = `${config.demo}_${config.label.replace(/\s+/g, '_')}.wav`
       const file = new File([blob], name, { type: 'audio/wav' })
       const decoded = await decodeAudioFile(file)
+      setSourceFile(file)
+      setProjectId(null)
+      setProject(null)
+      setActiveFileId(null)
+      setSliceInfo(null)
       adoptAudio(decoded)
       setSpec({ highFreq: Math.min(config.highFreq, decoded.sampleRate / 2), fftSize: config.fftSize, cmap: config.cmap })
       setView((current) => ({ ...current, highFreq: Math.min(config.highFreq, decoded.sampleRate / 2), lowFreq: config.lowFreq }))
       setPreset('raven')
+      await runDetectors({ projectId: null, fileId: null, durationSec: decoded.durationSec, file })
     } catch (error) {
       setStatus(`Demo load failed: ${error.message}`)
     }
-  }, [adoptAudio, setSpec])
+  }, [adoptAudio, setSpec, runDetectors])
 
-  const createSelection = useCallback((box) => {
+  // --- Selections (measured by the backend) --------------------------------
+
+  const createSelection = useCallback(async (box) => {
     if (!samples || !audio) return
-    const measured = deriveMeasurements(tile, samples, audio.sampleRate, box)
-    const selection = newSelection(measured)
+    const durationSec = Math.max(0.002, box.endTime - box.beginTime)
+    const selection = newSelection({
+      beginTime: box.beginTime,
+      endTime: box.endTime,
+      lowFreq: box.lowFreq,
+      highFreq: box.highFreq,
+      deltaTime: durationSec,
+      deltaFreq: box.highFreq - box.lowFreq,
+    })
     setSelections((current) => [...current, selection])
-    setActiveSelection((current) => (current < 0 ? selections.length : selections.length))
     setActiveSelection(selections.length)
+
+    let measurement = null
+    try {
+      if (projectId && activeFileId) {
+        const offset = sliceInfo?.startSec || 0
+        const response = await fetch(`/api/projects/${projectId}/measure`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            file_id: activeFileId,
+            start_sec: offset + box.beginTime,
+            end_sec: offset + box.endTime,
+            min_hz: box.lowFreq,
+            max_hz: box.highFreq,
+          }),
+        })
+        const payload = await response.json()
+        if (response.ok) measurement = payload
+      } else {
+        const start = Math.max(0, Math.floor(box.beginTime * audio.sampleRate))
+        const end = Math.min(samples.length, Math.ceil(box.endTime * audio.sampleRate))
+        const clip = samples.slice(start, end)
+        const form = new FormData()
+        form.append('file', encodeWavMono(clip, audio.sampleRate), 'selection.wav')
+        form.append('min_hz', String(box.lowFreq))
+        form.append('max_hz', String(box.highFreq))
+        const response = await fetch('/api/measure/wav', { method: 'POST', body: form })
+        const payload = await response.json()
+        if (response.ok) measurement = payload
+      }
+    } catch {
+      measurement = null
+    }
+    if (measurement) {
+      setSelections((current) => current.map((item) => item.id === selection.id
+        ? {
+          ...item,
+          peakFreq: measurement.peak_freq_hz,
+          peakPower: measurement.peak_power_db,
+          snr: measurement.snr_db,
+        }
+        : item))
+    }
+
     if (projectId && activeFileId) {
+      const offset = sliceInfo?.startSec || 0
       fetch(`/api/projects/${projectId}/annotations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           file_id: activeFileId,
-          start_sec: selection.beginTime,
-          end_sec: selection.endTime,
-          min_hz: selection.lowFreq,
-          max_hz: selection.highFreq,
-          label: selection.label || 'unlabelled',
-          confidence: selection.confidence,
+          start_sec: offset + box.beginTime,
+          end_sec: offset + box.endTime,
+          min_hz: box.lowFreq,
+          max_hz: box.highFreq,
+          label: 'unlabelled',
+          confidence: null,
           source: 'human',
           verified_status: 'pending',
         }),
@@ -354,7 +471,7 @@ export default function Workbench() {
         })
         .catch(() => {})
     }
-  }, [samples, audio, tile, projectId, activeFileId, selections.length])
+  }, [samples, audio, projectId, activeFileId, sliceInfo, selections.length])
 
   const focusSelection = useCallback((index) => {
     setActiveSelection(index)
@@ -449,6 +566,8 @@ export default function Workbench() {
     }))
   }, [])
 
+  // --- Playback ------------------------------------------------------------
+
   const playSelection = useCallback((index) => {
     const selection = selections[index]
     if (!selection || !engineRef.current) return
@@ -511,9 +630,7 @@ export default function Workbench() {
 
   const setGain = useCallback((value) => setGainState(value), [])
 
-  const updateSelection = useCallback((selection) => {
-    setSelections((current) => current.map((item) => (item.id === selection.id ? selection : item)))
-  }, [])
+  // --- Zoom ----------------------------------------------------------------
 
   const zoomX = useCallback((factor) => {
     setView((current) => {
@@ -577,24 +694,68 @@ export default function Workbench() {
     ])
   }, [cursor, view.startSec])
 
-  const runForensics = useCallback(() => {
-    if (!samples || !audio) return
+  // --- Praat forensics (Python parselmouth) -------------------------------
+
+  const runForensics = useCallback(async () => {
     const selection = selections[activeSelection]
     const begin = selection?.beginTime ?? view.startSec
     const end = selection?.endTime ?? view.startSec + view.durationSec
-    const result = praatForensics(samples, audio.sampleRate, begin, end, {
-      minPitch: settings.minPitch,
-      maxPitch: settings.maxPitch,
-    })
-    setForensics(result)
-    if (result) setOverlays((current) => ({ ...current, pitch: true }))
-  }, [samples, audio, selections, activeSelection, view, settings.minPitch, settings.maxPitch])
+    if (end - begin < 0.05) return
+    setForensicsBusy(true)
+    setForensicsJobId(null)
+    try {
+      let payload
+      if (projectId && activeFileId) {
+        const offset = sliceInfo?.startSec || 0
+        const response = await fetch(`/api/projects/${projectId}/files/${activeFileId}/forensics`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            start_sec: offset + begin,
+            duration_sec: Math.min(30, end - begin),
+            taxon_id: 'universal',
+          }),
+        })
+        payload = await response.json()
+        if (!response.ok) throw new Error(payload.detail || 'Praat analysis failed')
+        setForensicsJobId(payload.job_id)
+      } else if (audio) {
+        const start = Math.max(0, Math.floor(begin * audio.sampleRate))
+        const stop = Math.min(samples.length, Math.ceil(end * audio.sampleRate))
+        const form = new FormData()
+        form.append('file', encodeWavMono(samples.slice(start, stop), audio.sampleRate), 'forensics.wav')
+        form.append('taxon_id', 'universal')
+        const response = await fetch('/api/analyze/forensics', { method: 'POST', body: form })
+        payload = await response.json()
+        if (!response.ok) throw new Error(payload.detail || 'Praat analysis failed')
+        setForensicsJobId(payload.job_id)
+      }
+      const summary = payload?.praat?.summary || payload?.summary
+      if (!summary) throw new Error('Praat response did not include a summary')
+      const pitchTimes = payload?.praat?.contours?.pitch?.times || []
+      const pitchHz = payload?.praat?.contours?.pitch?.hz || []
+      setForensics({
+        f0: summary.avg_pitch_hz,
+        jitterPct: summary.jitter_local_pct ?? null,
+        shimmerPct: summary.shimmer_local_pct ?? null,
+        hnrDb: summary.avg_hnr_db,
+        formants: [summary.avg_f1_hz, summary.avg_f2_hz, summary.avg_f3_hz],
+        voicedFrames: summary.voiced_percentage,
+        pitchTrack: pitchTimes
+          .map((time, index) => ({ timeSec: begin + time, f0: pitchHz[index] }))
+          .filter((point) => point.f0 != null && Number.isFinite(point.f0)),
+        source: 'praat-parselmouth',
+      })
+      setOverlays((current) => ({ ...current, pitch: true }))
+    } catch (error) {
+      setStatus(`Praat analysis failed: ${error.message}`)
+      setForensics(null)
+    } finally {
+      setForensicsBusy(false)
+    }
+  }, [selections, activeSelection, view, projectId, activeFileId, sliceInfo, audio, samples])
 
-  useEffect(() => {
-    if (preset === 'ai') runForensics()
-  }, [preset, activeSelection, runForensics])
-
-  // --- Projects -------------------------------------------------------------
+  // --- Projects ------------------------------------------------------------
 
   const refreshProjects = useCallback(async () => {
     try {
@@ -609,6 +770,14 @@ export default function Workbench() {
   useEffect(() => {
     refreshProjects()
   }, [refreshProjects])
+
+  const loadProjectDetail = useCallback(async (id) => {
+    const detail = await fetch(`/api/projects/${id}`).then((response) => response.json())
+    setProjectFiles(detail.audio_files || [])
+    setAnnotations(await fetch(`/api/projects/${id}/annotations`)
+      .then((response) => response.json()).then((payload) => payload.annotations || []))
+    return detail
+  }, [])
 
   const openProject = useCallback(async (rootDir, name) => {
     try {
@@ -627,25 +796,24 @@ export default function Workbench() {
       if (!response.ok) throw new Error(payload.detail || 'Could not open project')
       setProjectId(payload.project.id)
       setProject(payload.project)
+      setPreset('triton')
       await refreshProjects()
       setStatus(`Project ${payload.project.name} opened; indexing audio in place.`)
-      setPreset('triton')
       setTimeout(async () => {
-        const detail = await fetch(`/api/projects/${payload.project.id}`).then((result) => result.json())
-        setProjectFiles(detail.audio_files || [])
-        setAnnotations(await fetch(`/api/projects/${payload.project.id}/annotations`)
-          .then((result) => result.json()).then((data) => data.annotations || []))
+        await loadProjectDetail(payload.project.id)
       }, 1500)
     } catch (error) {
       setStatus(`Project open failed: ${error.message}`)
     }
-  }, [settings.sensitivity, refreshProjects])
+  }, [settings.sensitivity, refreshProjects, loadProjectDetail])
 
   const openDemoProject = useCallback(async () => {
     setProjectId(null)
     setProject(null)
     setProjectFiles([])
     setAnnotations([])
+    setActiveFileId(null)
+    setSliceInfo(null)
     await loadDemo('dolphin')
   }, [loadDemo])
 
@@ -655,12 +823,15 @@ export default function Workbench() {
       `/api/projects/${projectId}/files/${fileId}/slice?start_sec=${startSec.toFixed(4)}&duration_sec=${durationSec.toFixed(4)}`,
     )
     if (!response.ok) throw new Error('Slice request failed')
-    const buffer = await response.arrayBuffer()
-    const parsed = parseWav(buffer)
-    adoptAudio({ ...parsed, name: projectFiles.find((file) => file.id === fileId)?.filepath || 'Slice', native: true })
+    const parsed = parseWav(await response.arrayBuffer())
+    const filename = projectFiles.find((file) => file.id === fileId)?.filepath || 'Slice'
     setActiveFileId(fileId)
+    setSourceFile(null)
+    setSliceInfo({ fileId, startSec, durationSec })
+    adoptAudio({ ...parsed, name: filename, native: true })
     setView((current) => ({ ...current, startSec: 0, durationSec: Math.min(durationSec, parsed.durationSec) }))
-  }, [projectId, projectFiles, adoptAudio])
+    await runDetectors({ projectId, fileId, durationSec: parsed.durationSec })
+  }, [projectId, projectFiles, adoptAudio, runDetectors])
 
   const rebuildLtsa = useCallback(async () => {
     if (projectId) {
@@ -679,7 +850,6 @@ export default function Workbench() {
         const payload = await response.json()
         if (!response.ok) throw new Error(payload.detail || 'LTSA job failed')
         const jobId = payload.job_id
-        // Poll progress so the workbench stays responsive; WebSocket progress is available too.
         for (let attempt = 0; attempt < 600; attempt += 1) {
           const job = await fetch(`/api/projects/${projectId}/ltsa/${jobId}`).then((result) => result.json())
           if (job.status === 'completed') {
@@ -700,8 +870,8 @@ export default function Workbench() {
               times: Float32Array.from(job.times || []),
               taveSec: job.time_bin_sec,
               dfreqHz: job.freq_bin_hz,
-              minDb: Math.min(...flat.slice(0, 5000)) || -120,
-              maxDb: Math.max(...flat.slice(0, 5000)) || -20,
+              minDb: -120,
+              maxDb: -20,
               totalDurationSec: job.total_duration_sec,
               fileMap: job.file_map || [],
             })
@@ -719,21 +889,50 @@ export default function Workbench() {
       }
       return
     }
-    if (!samples || !audio) return
+    if (!sourceFile) return
     setLtsaBusy(true)
-    setLtsaMessage('Building single-file LTSA…')
+    setLtsaMessage('Building single-file LTSA on the backend…')
     try {
-      const result = await new Promise((resolve) => setTimeout(() => resolve(buildLtsaLocally(samples, audio.sampleRate, {
-        taveSec: settings.tave,
-        dfreqHz: settings.dfreq,
-        maxFreq: view.highFreq,
-      })), 20))
-      setLtsa(result)
-      setLtsaMessage(result ? 'LTSA ready' : 'Not enough audio for an LTSA')
+      const form = new FormData()
+      form.append('files', sourceFile)
+      // Short single-file LTSAs still get enough columns to be readable.
+      const quickTave = Math.min(settings.tave, Math.max(0.5, (audio?.durationSec || 1) / 20))
+      form.append('time_bin_sec', String(quickTave))
+      form.append('freq_bin_hz', String(settings.dfreq))
+      form.append('max_freq_hz', String(Math.round(view.highFreq)))
+      const response = await fetch('/api/ltsa/build', { method: 'POST', body: form })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.detail || 'LTSA build failed')
+      const rows = payload.ltsa_db || []
+      const bins = rows.length
+      const columns = rows[0]?.length || 0
+      const flat = new Float32Array(bins * columns)
+      rows.forEach((row, rowIndex) => {
+        row.forEach((value, columnIndex) => {
+          flat[columnIndex * bins + rowIndex] = value
+        })
+      })
+      setSettings((current) => ({ ...current, tave: quickTave }))
+      setLtsa({
+        db: flat,
+        columns,
+        bins,
+        freqs: Float32Array.from(payload.freqs || []),
+        times: Float32Array.from(payload.times || []),
+        taveSec: payload.time_bin_sec ?? quickTave,
+        dfreqHz: payload.freq_bin_hz ?? settings.dfreq,
+        minDb: -120,
+        maxDb: -20,
+        totalDurationSec: payload.total_duration_sec,
+        fileMap: [],
+      })
+      setLtsaMessage(`LTSA ready · ${(payload.total_duration_sec || 0).toFixed(1)} s`)
+    } catch (error) {
+      setLtsaMessage(`LTSA failed: ${error.message}`)
     } finally {
       setLtsaBusy(false)
     }
-  }, [projectId, settings.tave, settings.dfreq, view.highFreq, samples, audio])
+  }, [projectId, settings.tave, settings.dfreq, view.highFreq, sourceFile])
 
   const pickLtsa = useCallback((timeSec) => {
     if (ltsa?.fileMap?.length && projectId) {
@@ -757,22 +956,25 @@ export default function Workbench() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           seed: settings.seed,
-          val_ratio: 0.15,
-          test_ratio: 0.15,
+          val_ratio: 0.2,
+          test_ratio: 0.2,
           backbone: settings.backbone,
+          mode: settings.retrainMode,
+          epochs: settings.epochs,
         }),
       })
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.detail || 'Retrain failed')
       setTraining(payload)
-      setAnnotations(payload.history ? annotations : annotations)
-      setStatus(`Round ${payload.round} trained · macro-F1 ${payload.metrics?.macro_f1?.toFixed(3) ?? '—'}`)
+      setStatus(
+        `Round ${payload.round} (${payload.mode}) · macro-F1 ${payload.metrics?.macro_f1?.toFixed(3) ?? '—'}`,
+      )
     } catch (error) {
       setStatus(`Retrain failed: ${error.message}`)
     } finally {
       setTrainingBusy(false)
     }
-  }, [projectId, settings.seed, settings.backbone, annotations])
+  }, [projectId, settings.seed, settings.backbone, settings.retrainMode, settings.epochs])
 
   // --- Video ---------------------------------------------------------------
 
@@ -792,7 +994,6 @@ export default function Workbench() {
     }
   }, [projectId, videoOffset])
 
-  // Seek the synced video whenever the playhead or cursor moves.
   useEffect(() => {
     const element = videoRef.current
     if (!element || !video.url) return
@@ -832,10 +1033,18 @@ export default function Workbench() {
 
   const activePreset = PRESETS.find((item) => item.id === preset) || PRESETS[0]
 
+  const analysisExportUrl = useCallback((kind) => {
+    if (!analysisJobId) return null
+    if (analysisKind === 'dolphin') return `/api/dolphin/jobs/${analysisJobId}/${kind}`
+    return `/api/project-analyses/${analysisJobId}/${kind}`
+  }, [analysisJobId, analysisKind])
+
   const wb = {
     theme, palette, preset, setPreset,
     audio, samples, view, setView, spec, setSpec, settings, setSettings,
-    tile, contours, clicks: bearingClicks, selectedClick, setSelectedClick: setSelectedClick,
+    tile, contours, clicks,
+    selectedClick,
+    setSelectedClick,
     selectClick: (click) => {
       setSelectedClick(click)
       setPlayhead(click.timeSec)
@@ -843,7 +1052,7 @@ export default function Workbench() {
     },
     bearingMode, setBearingMode,
     selections, activeSelection, createSelection, focusSelection, removeSelection,
-    relabelSelection, setSelectionStatus, updateSelection, selectionSummary,
+    relabelSelection, setSelectionStatus, selectionSummary,
     cursor, setCursor, playhead, playing, togglePlay, seekTo, playSelection,
     playRate, setPlayRate, loopSelection, setLoopSelection, gain, setGain,
     overlays, setOverlays,
@@ -851,10 +1060,12 @@ export default function Workbench() {
     loggerEntries, logSpecies,
     projectId, project, projects, openProject, openDemoProject, projectFiles,
     annotations, setAnnotationStatus, focusAnnotation,
-    training: training || (trainingBusy ? { metrics: null, history: [] } : null),
-    trainingBusy, retrain,
+    training, trainingBusy, retrain,
     ltsa, ltsaBusy, ltsaMessage, rebuildLtsa, pickLtsa, sliceDuration, setSliceDuration,
-    forensics, runForensics,
+    forensics, forensicsBusy, forensicsJobId, runForensics,
+    analysis, analysisBusy, analysisError, analysisJobId, runDetectors,
+    analysisExportUrl,
+    projectExportUrl: (kind) => (projectId ? `/api/projects/${projectId}/export/${kind}` : null),
     moduleEnabled, setModuleEnabled,
     video, videoRef, videoOffset, setVideoOffset, attachVideo,
     aiDetections,
@@ -921,10 +1132,24 @@ export default function Workbench() {
                       <button type="button" className="wk-menu-item" onClick={() => { openDemoProject(); setOpenMenu(null) }}>
                         Single-file quick mode (demo)
                       </button>
+                      {projectId && (
+                        <>
+                          <div className="wk-menu-sep" />
+                          <a className="wk-menu-item" href={`/api/projects/${projectId}/export/raven`}>Export project Raven .txt</a>
+                          <a className="wk-menu-item" href={`/api/projects/${projectId}/export/textgrid`}>Export project Praat .TextGrid</a>
+                          <a className="wk-menu-item" href={`/api/projects/${projectId}/export/csv`}>Export project CSV</a>
+                        </>
+                      )}
                       {projects.length > 0 && <div className="wk-menu-sep" />}
                       {projects.map((item) => (
                         <button key={item.id} type="button" className="wk-menu-item"
-                          onClick={() => { setProjectId(item.id); setProject(item); setPreset('triton'); setOpenMenu(null) }}>
+                          onClick={() => {
+                            setProjectId(item.id)
+                            setProject(item)
+                            setPreset('triton')
+                            setOpenMenu(null)
+                            loadProjectDetail(item.id)
+                          }}>
                           {item.name}
                         </button>
                       ))}
@@ -947,13 +1172,13 @@ export default function Workbench() {
                   {menu === 'Tools' && (
                     <>
                       <button type="button" className="wk-menu-item" onClick={() => { runForensics(); setOpenMenu(null) }}>
-                        Praat forensics on selection
+                        Praat forensics on selection (Python)
+                      </button>
+                      <button type="button" className="wk-menu-item" onClick={() => { runDetectors(); setOpenMenu(null) }}>
+                        Re-run Python detectors
                       </button>
                       <button type="button" className="wk-menu-item" onClick={() => { retrain(); setOpenMenu(null) }}>
                         Active learning retrain
-                      </button>
-                      <button type="button" className="wk-menu-item" onClick={() => { setPreset('pamguard'); setOpenMenu(null) }}>
-                        PAMGuard click detector
                       </button>
                     </>
                   )}
@@ -975,6 +1200,7 @@ export default function Workbench() {
                       <div className="wk-menu-note">Space play · A accept · R reject · E relabel</div>
                       <div className="wk-menu-note">Mouse wheel zooms, Shift+wheel zooms frequency.</div>
                       <div className="wk-menu-note">Shift-drag on the LTSA draws a viewport.</div>
+                      <div className="wk-menu-note">Detectors, LTSA, Praat and measurements run in Python.</div>
                     </>
                   )}
                 </div>
@@ -1007,7 +1233,9 @@ export default function Workbench() {
         </div>
         <div className="wk-preset-meta wk-mono">
           <span>{activePreset.hint}</span>
-          {protocolLabel()}
+          <span className="wk-protocol">
+            <span className="wk-led is-ok" /> Python DSP · native sample rate
+          </span>
         </div>
       </div>
 
@@ -1033,6 +1261,9 @@ export default function Workbench() {
         <Slider label="dB ceiling" value={spec.ceilingDb} min={-80} max={10} step={2}
           onChange={(value) => setSpec({ ceilingDb: value })} display={`${spec.ceilingDb}`} />
         <span className="wk-grow" />
+        <ToolButton onClick={() => runDetectors()} disabled={analysisBusy}>
+          {analysisBusy ? 'Detectors running…' : 'Re-run Python detectors'}
+        </ToolButton>
         {projectId && <span className="wk-badge wk-badge-deploy">Deployment</span>}
         {!projectId && <span className="wk-badge">Single-file quick mode</span>}
         <span className="wk-mono wk-status-line">{status}</span>
@@ -1050,7 +1281,8 @@ export default function Workbench() {
         <span>{audio ? `${audio.name} · ${(audio.sampleRate / 1000).toFixed(3)} kHz · ${audio.channels.length} ch` : 'No recording loaded'}</span>
         <span className="wk-grow" />
         <span>{cursor ? `t=${cursor.timeSec.toFixed(3)} s · f=${formatFrequency(cursor.freqHz)}` : 't=— · f=—'}</span>
-        <span>{selections.length} selections · {bearingClicks.length} clicks</span>
+        <span>{selections.length} selections · {clicks.length} clicks</span>
+        <span>{analysis ? 'detectors: Python' : 'detectors: idle'}</span>
         <span>{theme === 'light' ? 'Classic Scientific Light' : 'Dark Studio Pro'}</span>
       </footer>
 
@@ -1060,8 +1292,8 @@ export default function Workbench() {
             <div className="wk-panel-head"><span className="wk-panel-title">Open local deployment</span></div>
             <div className="wk-inspector-body">
               <p className="wk-note">
-                Indexes WAV/FLAC files in place. No audio is uploaded or copied; the SQLite project
-                stores paths, hashes and sample rates.
+                Indexes WAV/FLAC files in place. No audio is copied; SQLite stores paths,
+                hashes and native sample rates. Slices are streamed from the backend.
               </p>
               <Field label="Folder path">
                 <input className="wk-input" value={projectDialog.root} placeholder="D:\\PAM\\cruise_2026"
@@ -1086,13 +1318,5 @@ export default function Workbench() {
         </div>
       )}
     </div>
-  )
-}
-
-function protocolLabel() {
-  return (
-    <span className="wk-protocol">
-      <span className="wk-led is-ok" /> offline-capable · native sample rate
-    </span>
   )
 }

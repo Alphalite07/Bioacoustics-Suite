@@ -419,8 +419,29 @@ export function PamguardWorkspace({ wb }) {
             <Field label="Min ICI">
               <NumberField value={wb.settings.minIciMs} onChange={(value) => wb.setSettings({ minIciMs: value })} step={0.5} suffix="ms" />
             </Field>
+            <ToolButton onClick={() => wb.runDetectors()} disabled={wb.analysisBusy}>
+              {wb.analysisBusy ? 'Running…' : 'Re-run'}
+            </ToolButton>
             <Stat label="Clicks" value={wb.clicks.length} />
             <Stat label="Buzz zone" value={wb.clicks.filter((click) => click.buzz).length} tone="warn" />
+            <Stat label="GPL events" value={wb.analysis?.gpl_analysis?.event_count ?? '—'} />
+            <Stat label="Whistles" value={wb.analysis?.whistles_analysis?.whistle_count ?? '—'} />
+          </div>
+          {wb.analysisError && (
+            <div className="wk-hint" style={{ color: '#b91c1c', padding: '0 6px' }}>
+              Backend detector error: {wb.analysisError}
+            </div>
+          )}
+          <div className="wk-export-row">
+            {wb.analysisExportUrl('raven') && (
+              <a className="wk-tool" href={wb.analysisExportUrl('raven')}>Raven .txt + manifest</a>
+            )}
+            {wb.analysisExportUrl('textgrid') && (
+              <a className="wk-tool" href={wb.analysisExportUrl('textgrid')}>Praat .TextGrid + manifest</a>
+            )}
+            {wb.analysisExportUrl('clicks.csv') && (
+              <a className="wk-tool" href={wb.analysisExportUrl('clicks.csv')}>Clicks CSV + manifest</a>
+            )}
           </div>
           <BTDisplay
             clicks={wb.clicks}
@@ -449,6 +470,7 @@ export function PamguardWorkspace({ wb }) {
                 <Stat label="Peak freq" value={(wb.selectedClick.peakFreqHz / 1000).toFixed(1)} unit="kHz" />
                 <Stat label="Band" value={wb.selectedClick.band} />
                 <Stat label="ICI" value={wb.selectedClick.iciMs != null ? wb.selectedClick.iciMs.toFixed(1) : '—'} unit="ms" />
+                <Stat label="Bearing" value={wb.selectedClick.bearingDeg != null ? wb.selectedClick.bearingDeg.toFixed(0) : '—'} unit="deg" />
               </div>
               <ClickWaveform samples={wb.samples} sampleRate={wb.audio?.sampleRate || 1} click={wb.selectedClick} palette={wb.palette} />
               <ClickSpectrum click={wb.selectedClick} palette={wb.palette} sampleRate={wb.audio?.sampleRate || 1} />
@@ -529,7 +551,12 @@ export function AiForensicsWorkspace({ wb }) {
       </div>
       <aside className="wk-right-dock">
         <div className="wk-panel">
-          <div className="wk-panel-head"><span className="wk-panel-title">Praat forensics</span></div>
+                <div className="wk-panel-head">
+          <span className="wk-panel-title">Praat forensics · Python</span>
+          <button type="button" className="wk-tool" onClick={wb.runForensics} disabled={wb.forensicsBusy}>
+            {wb.forensicsBusy ? 'Running…' : 'Run on selection'}
+          </button>
+        </div>
           {wb.forensics ? (
             <div className="wk-inspector-body">
               <div className="wk-stats-grid">
@@ -540,9 +567,12 @@ export function AiForensicsWorkspace({ wb }) {
                 <Stat label="F1" value={wb.forensics.formants[0]?.toFixed(0) ?? '—'} unit="Hz" />
                 <Stat label="F2" value={wb.forensics.formants[1]?.toFixed(0) ?? '—'} unit="Hz" />
                 <Stat label="F3" value={wb.forensics.formants[2]?.toFixed(0) ?? '—'} unit="Hz" />
-                <Stat label="Voiced" value={wb.forensics.voicedFrames} unit="frames" />
+                <Stat label="Voiced" value={wb.forensics.voicedFrames?.toFixed?.(1) ?? wb.forensics.voicedFrames ?? '—'} unit="%" />
               </div>
-              <span className="wk-hint">Python Praat pipeline remains the reference for exported TextGrid files.</span>
+              <span className="wk-hint">Measured by parselmouth. Exported TextGrid comes from the same Python job.</span>
+              {wb.forensicsJobId && (
+                <a className="wk-tool" href={`/api/project-analyses/${wb.forensicsJobId}/textgrid`}>Export Praat .TextGrid + manifest</a>
+              )}
             </div>
           ) : <p className="wk-note">Run forensics on the active selection to measure F0, jitter, shimmer, HNR and F1–F3.</p>}
         </div>
@@ -561,17 +591,28 @@ export function AiForensicsWorkspace({ wb }) {
             <Field label="Seed">
               <NumberField value={wb.settings.seed} onChange={(value) => wb.setSettings({ seed: value })} />
             </Field>
-            <ToolButton variant="primary" onClick={wb.retrain} disabled={wb.training || !wb.projectId}>
-              {wb.training ? 'Training…' : '1-Click Active Learning Retrain'}
+            <Field label="Mode">
+              <SelectField value={wb.settings.retrainMode} onChange={(value) => wb.setSettings({ retrainMode: value })} options={[
+                { value: 'probe', label: 'Few-shot probe' },
+                { value: 'cnn', label: 'Torch CNN' },
+              ]} width={116} />
+            </Field>
+            <Field label="Epochs">
+              <NumberField value={wb.settings.epochs} onChange={(value) => wb.setSettings({ epochs: value })} min={1} max={50} />
+            </Field>
+            <ToolButton variant="primary" onClick={wb.retrain} disabled={wb.trainingBusy || !wb.projectId}>
+              {wb.trainingBusy ? 'Training…' : '1-Click Active Learning Retrain'}
             </ToolButton>
             {!wb.projectId && <span className="wk-hint">Open a deployment project to retrain on verified selections.</span>}
             {wb.training?.metrics && (
               <>
                 <div className="wk-stats-grid">
                   <Stat label="Macro-F1" value={wb.training.metrics.macro_f1?.toFixed(3)} />
-                  <Stat label="PR-AUC" value={wb.training.metrics.pr_auc?.toFixed(3)} />
-                  <Stat label="Accuracy" value={wb.training.metrics.accuracy?.toFixed(3)} />
+                  <Stat label="PR-AUC" value={wb.training.metrics.pr_auc != null ? wb.training.metrics.pr_auc.toFixed(3) : '—'} />
+                  <Stat label="Accuracy" value={wb.training.metrics.accuracy != null ? wb.training.metrics.accuracy.toFixed(3) : '—'} />
                   <Stat label="Round" value={wb.training.round} />
+                  <Stat label="Backend" value={wb.training.metrics.backend || '—'} />
+                  <Stat label="Backend" value={wb.training.metrics.backend || '—'} />
                 </div>
                 <ConfusionMatrix matrix={wb.training.metrics.confusion_matrix} labels={labels} palette={wb.palette} canvasRef={matrixRef} />
                 <ToolButton onClick={() => exportCanvasPng(matrixRef.current, 'confusion_matrix', 300)}>Export matrix 300 DPI</ToolButton>

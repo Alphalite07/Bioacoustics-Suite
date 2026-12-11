@@ -891,20 +891,25 @@ export function ClickWaveform({ samples, sampleRate, click, palette, height = 90
     context.fillStyle = pal.plot
     context.fillRect(left, top, right - left, bottom - top)
     if (click) {
-      const halfWindow = 0.002
-      const start = Math.max(0, Math.floor((click.timeSec - halfWindow) * sampleRate))
-      const count = Math.floor(halfWindow * 2 * sampleRate)
+      // The Python backend returns the pulse snippet; no browser DSP.
+      let waveform = click.waveform || []
+      if (waveform.length < 4) {
+        const halfWindow = 0.002
+        const start = Math.max(0, Math.floor((click.timeSec - halfWindow) * sampleRate))
+        const count = Math.floor(halfWindow * 2 * sampleRate)
+        waveform = Array.from(samples.slice(start, start + count))
+      }
+      const peak = Math.max(1e-9, ...waveform.map((value) => Math.abs(value)))
       const mid = (top + bottom) / 2
       const half = (bottom - top) / 2
       context.strokeStyle = '#f59e0b'
       context.beginPath()
-      for (let i = 0; i < count; i += 1) {
-        const value = samples[start + i] || 0
-        const x = left + (i / Math.max(1, count)) * (right - left)
-        const y = mid - Math.max(-1, Math.min(1, value * 6)) * half
+      waveform.forEach((value, i) => {
+        const x = left + (i / Math.max(1, waveform.length - 1)) * (right - left)
+        const y = mid - Math.max(-1, Math.min(1, (value / peak) * 0.95)) * half
         if (i === 0) context.moveTo(x, y)
         else context.lineTo(x, y)
-      }
+      })
       context.stroke()
     }
     drawAxes(context, {
@@ -928,12 +933,14 @@ export function ClickSpectrum({ click, palette, height = 120, sampleRate }) {
     const { left, right, top, bottom } = plotRect(width, heightPx)
     context.fillStyle = pal.plot
     context.fillRect(left, top, right - left, bottom - top)
-    if (click?.spectrum) {
+    const spectrumFreqs = click?.spectrum?.f || []
+    const spectrumDb = click?.spectrum?.db || []
+    if (spectrumFreqs.length > 1) {
       context.strokeStyle = '#22d3ee'
       context.beginPath()
-      click.spectrum.forEach((point, index) => {
-        const x = left + (point.f / Math.max(1, sampleRate / 2)) * (right - left)
-        const y = bottom - ((point.db + 120) / 120) * (bottom - top)
+      spectrumFreqs.forEach((frequency, index) => {
+        const x = left + (frequency / Math.max(1, sampleRate / 2)) * (right - left)
+        const y = bottom - ((Math.max(-120, Math.min(0, spectrumDb[index] ?? -120)) + 120) / 120) * (bottom - top)
         if (index === 0) context.moveTo(x, y)
         else context.lineTo(x, y)
       })

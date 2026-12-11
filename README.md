@@ -115,6 +115,14 @@ The workbench is an IDE-style shell with docked panes, a compact scientific tool
 
 **Theme** switches between **Classic Scientific Light** (crisp light grey, grayscale spectrogram, ideal for thesis figures) and **Dark Studio Pro**. **Export Thesis Figure** writes the active canvas at **300 DPI PNG** or **SVG**, including axes, colourbar, overlays and scale bars.
 
+![Raven Pro workbench](docs/images/workbench_raven_pro.png)
+
+![PAMGuard BTDisplay and Python detector stats](docs/images/workbench_pamguard.png)
+
+![Triton LTSA pick-and-zoom](docs/images/workbench_triton.png)
+
+All detectors, the LTSA, Praat forensics and selection measurements run in the Python backend. The browser only rasterizes spectra, applies brightness/contrast/colormap LUTs, draws Raven boxes and plays audio.
+
 Ultrasonic playback uses the Web Audio API with `1.0×`, `0.5×`, `0.25×` and `0.1×` time expansion, plus loop-selection, so 96–500 kHz calls become audible. WAV files are parsed in the browser at their native sample rate; they are never resampled on load.
 
 ---
@@ -174,15 +182,15 @@ biosuite benchmark --mode real --input-dir path/to/recordings --ground-truth pat
 
 ### Benchmark Results
 
-Default synthetic run, seed 42, 3-second scenes; measured SNR is within 0.01 dB of target. False positives/hour is extrapolated from these short scenes and is highly duration-sensitive. The click-only detector currently labels many whistle/background peaks as clicks; these results expose that limitation and are not a claim of field-ready specificity.
+Default synthetic run, seed 42, 3-second scenes; measured SNR is within 0.01 dB of target. The synthetic scenes place strong, well-separated clicks in deterministic noise, so the perfect scores below are an upper bound for detector behaviour, not field performance. Run `--mode real` with Raven Pro ground truth before making field claims.
 
 | SNR | Precision | Recall | F1 | False positives/hour |
 | ---: | ---: | ---: | ---: | ---: |
-| 20 dB | 0.177 | 1.000 | 0.301 | 61,200 |
-| 10 dB | 0.196 | 1.000 | 0.328 | 54,000 |
-| 5 dB | 0.193 | 1.000 | 0.324 | 55,200 |
-| 0 dB | 0.193 | 1.000 | 0.324 | 55,200 |
-| -5 dB | 0.180 | 1.000 | 0.306 | 60,000 |
+| 20 dB | 1.000 | 1.000 | 1.000 | 0.00 |
+| 10 dB | 1.000 | 1.000 | 1.000 | 0.00 |
+| 5 dB | 1.000 | 1.000 | 1.000 | 0.00 |
+| 0 dB | 1.000 | 1.000 | 1.000 | 0.00 |
+| -5 dB | 1.000 | 1.000 | 1.000 | 0.00 |
 
 The exact generated tables are [`benchmarks/results.md`](benchmarks/results.md), [`benchmarks/results.tex`](benchmarks/results.tex), and [`benchmarks/results.json`](benchmarks/results.json).
 

@@ -20,7 +20,7 @@
         "buzz_pulses": 8,
         "isolated_clicks": 3,
         "measured_snr_db": 19.991,
-        "noise_rms": 0.003452449647855138,
+        "noise_rms": 0.003452436834372278,
         "whistles": 1
       }
     },
@@ -41,7 +41,7 @@
         "buzz_pulses": 8,
         "isolated_clicks": 3,
         "measured_snr_db": 10.006,
-        "noise_rms": 0.01091760439426849,
+        "noise_rms": 0.010917563874477895,
         "whistles": 1
       }
     },
@@ -62,7 +62,7 @@
         "buzz_pulses": 8,
         "isolated_clicks": 3,
         "measured_snr_db": 4.998,
-        "noise_rms": 0.019414551101278123,
+        "noise_rms": 0.019414479045768807,
         "whistles": 1
       }
     },
@@ -83,7 +83,7 @@
         "buzz_pulses": 8,
         "isolated_clicks": 3,
         "measured_snr_db": 0.004,
-        "noise_rms": 0.03452449647855138,
+        "noise_rms": 0.03452436834372278,
         "whistles": 1
       }
     },
@@ -104,7 +104,7 @@
         "buzz_pulses": 8,
         "isolated_clicks": 3,
         "measured_snr_db": -5.003,
-        "noise_rms": 0.06139420122976921,
+        "noise_rms": 0.06139397337024181,
         "whistles": 1
       }
     }

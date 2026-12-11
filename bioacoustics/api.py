@@ -145,6 +145,8 @@ LARGE_FILE_WINDOW_SEC = 45.0
 INLINE_AUDIO_B64_MAX_SEC = 20.0
 PROJECT_LTSAS: dict[str, dict[str, Any]] = {}
 PROJECT_LTSAS_LOCK = threading.Lock()
+PROJECT_ANALYSES: dict[str, dict[str, Any]] = {}
+PROJECT_ANALYSES_LOCK = threading.Lock()
 
 
 def _export_response(
@@ -464,6 +466,9 @@ class ProjectRetrainRequest(BaseModel):
     val_ratio: float = Field(0.1, ge=0.0, lt=1.0)
     test_ratio: float = Field(0.1, ge=0.0, lt=1.0)
     backbone: str = "resnet18"
+    mode: str = Field("probe", pattern="^(probe|cnn)$")
+    epochs: int = Field(1, ge=1, le=50)
+    lr: float = 5e-4
 
 
 def _run_project_ltsa(
@@ -699,19 +704,66 @@ def retrain_project_probe(
             val_ratio=req.val_ratio,
             test_ratio=req.test_ratio,
         )
-        metrics = train_embedding_probe(
-            data_dir=data_dir,
-            output_dir=output_dir,
-            backbone=req.backbone,
-            seed=req.seed,
-        )
+        if req.mode == "cnn":
+            cnn_result = train_acoustic_model(
+                data_dir=data_dir,
+                model_path=os.path.join(output_dir, "project_cnn.pt"),
+                taxon_id="universal",
+                backbone=req.backbone,
+                epochs=req.epochs,
+                lr=req.lr,
+                seed=req.seed,
+            )
+            evaluation = cnn_result.get("evaluation") or {}
+            matrix = evaluation.get("confusion_matrix") or []
+            total = sum(sum(row) for row in matrix) or 1
+            correct = sum(matrix[i][i] for i in range(len(matrix))) if matrix else 0
+            metrics = {
+                "backend": "torch_cnn",
+                "labels": cnn_result.get("classes", []),
+                "classes": cnn_result.get("classes", []),
+                "confusion_matrix": matrix,
+                "per_class": evaluation.get("per_class", []),
+                "macro_f1": evaluation.get("macro_f1", 0.0),
+                "pr_auc": None,
+                "accuracy": round(correct / total, 4),
+                "evaluation_split": evaluation.get("split", "val"),
+                "seed": req.seed,
+                "backbone": req.backbone,
+                "epochs": req.epochs,
+                "model_path": cnn_result.get("model_path"),
+                "history": cnn_result.get("history", []),
+            }
+            architecture = f"torch_cnn:{req.backbone}"
+        else:
+            metrics = train_embedding_probe(
+                data_dir=data_dir,
+                output_dir=output_dir,
+                backbone=req.backbone,
+                seed=req.seed,
+            )
+            metrics.setdefault("labels", metrics.get("classes", []))
+            metrics.setdefault("pr_auc", metrics.get("macro_pr_auc"))
+            metrics.setdefault("accuracy", None)
+            if metrics["accuracy"] is None:
+                matrix = metrics.get("confusion_matrix") or []
+                total = sum(sum(row) for row in matrix) or 1
+                correct = sum(matrix[i][i] for i in range(len(matrix))) if matrix else 0
+                metrics["accuracy"] = round(correct / total, 4)
+            metrics["backend"] = "few_shot_probe"
+            architecture = f"embedding_probe:{req.backbone}"
         run = project_store.record_project_model_run(
             project_id=project_id,
-            architecture=f"embedding_probe:{req.backbone}",
+            architecture=architecture,
             seed=req.seed,
             metrics=metrics,
             checkpoint_path=metrics["model_path"],
-            manifest={"round": round_number, "split": split_info},
+            manifest={
+                "round": round_number,
+                "split": split_info,
+                "mode": req.mode,
+                "epochs": req.epochs,
+            },
             db_path=PROJECT_DB_PATH,
         )
     except KeyError as exc:
@@ -720,6 +772,7 @@ def retrain_project_probe(
         raise HTTPException(status_code=400, detail=str(exc))
     return {
         "round": round_number,
+        "mode": req.mode,
         "split": split_info,
         "metrics": metrics,
         "run": run,
@@ -800,6 +853,575 @@ def get_project_ltsa(project_id: str, job_id: str) -> dict[str, Any]:
         for item in preview["file_map"]
     ]
     return {"job_id": job_id, "status": "completed", **preview}
+
+
+class ProjectAnalyzeRequest(BaseModel):
+    start_sec: float = Field(0.0, ge=0.0)
+    duration_sec: float = Field(8.0, gt=0.0, le=30.0)
+    click_highpass_hz: float = 5000.0
+    min_ici_ms: float = 2.0
+    threshold_sigma: float = 6.0
+    buzz_threshold_ms: float = 12.0
+    whistle_fmin_hz: float = 2000.0
+    whistle_fmax_hz: float = 30000.0
+    snr_percentile: float = 82.0
+    detect_gpl: bool = True
+    gpl_nu: float = 2.5
+    detect_baleen: bool = False
+    baleen_fmin_hz: float = 15.0
+    baleen_fmax_hz: float = 600.0
+    mic_spacing_m: float = 0.5
+    cluster_whistles: bool = True
+
+
+class ProjectForensicsRequest(BaseModel):
+    start_sec: float = Field(0.0, ge=0.0)
+    duration_sec: float = Field(2.0, gt=0.0, le=30.0)
+    taxon_id: str = "universal"
+
+
+class ProjectMeasureRequest(BaseModel):
+    file_id: str
+    start_sec: float = Field(..., ge=0.0)
+    end_sec: float = Field(..., gt=0.0)
+    min_hz: float = Field(0.0, ge=0.0)
+    max_hz: float = Field(0.0, ge=0.0)
+
+
+def _split_project_slice(samples: Any) -> tuple[np.ndarray, np.ndarray]:
+    """Return (mono, channels) from a native-rate slice without resampling."""
+    array = np.asarray(samples, dtype=np.float32)
+    if array.ndim == 1:
+        mono = array
+        channels = array[np.newaxis, :]
+    else:
+        channels = array.T
+        mono = np.mean(channels, axis=0)
+    return np.ascontiguousarray(mono, dtype=np.float32), np.ascontiguousarray(channels, dtype=np.float32)
+
+
+def _band_measurement(
+    y: np.ndarray, sr: int, min_hz: float, max_hz: float
+) -> dict[str, float]:
+    """Peak frequency/power and band SNR from a Hann-windowed Welch PSD."""
+    from scipy.signal import welch
+
+    signal = np.asarray(y, dtype=np.float32)
+    if signal.size < 16:
+        raise ValueError("Audio slice is too short to measure.")
+    nperseg = int(min(len(signal), max(256, min(8192, sr // 4))))
+    freqs, power = welch(signal, fs=sr, nperseg=nperseg, noverlap=nperseg // 2)
+    db = 10.0 * np.log10(np.maximum(power, 1e-20))
+    nyquist = sr / 2.0
+    low = max(0.0, float(min_hz))
+    high = min(nyquist, float(max_hz)) if max_hz > 0 else nyquist
+    if high <= low:
+        high = nyquist
+    mask = (freqs >= low) & (freqs <= high)
+    if not np.any(mask):
+        raise ValueError("Frequency band lies outside the recording Nyquist limit.")
+    band_db = db[mask]
+    peak_index = int(np.argmax(band_db))
+    peak_freq = float(freqs[mask][peak_index])
+    peak_power = float(band_db[peak_index])
+    noise = float(np.median(db[~mask])) if np.any(~mask) else float(np.median(db))
+    return {
+        "peak_freq_hz": round(peak_freq, 2),
+        "peak_power_db": round(peak_power, 3),
+        "snr_db": round(max(0.0, peak_power - noise), 3),
+        "low_freq_hz": round(low, 2),
+        "high_freq_hz": round(high, 2),
+    }
+
+
+@app.post("/api/projects/{project_id}/files/{file_id}/analyze")
+def analyze_project_slice(
+    project_id: str, file_id: str, req: ProjectAnalyzeRequest
+) -> dict[str, Any]:
+    """Run the Python TKEO click, whistle, moan and GPL detectors on an indexed slice."""
+    try:
+        record, _path = project_store.get_audio_file(project_id, file_id, db_path=PROJECT_DB_PATH)
+        samples, sr = project_store.read_audio_slice(
+            project_id,
+            file_id,
+            req.start_sec,
+            req.duration_sec,
+            db_path=PROJECT_DB_PATH,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    mono, channels = _split_project_slice(samples)
+    clicks_res = detect_dolphin_clicks(
+        y=mono,
+        sr=int(sr),
+        highpass_hz=req.click_highpass_hz,
+        min_ici_ms=req.min_ici_ms,
+        threshold_sigma=req.threshold_sigma,
+        buzz_threshold_ms=req.buzz_threshold_ms,
+    )
+    whistle_res = extract_whistle_contours(
+        y=mono,
+        sr=int(sr),
+        fmin_hz=req.whistle_fmin_hz,
+        fmax_hz=req.whistle_fmax_hz,
+        snr_percentile=req.snr_percentile,
+    )
+    if req.cluster_whistles and whistle_res["whistles"]:
+        clusters = cluster_signature_whistles(whistle_res["whistles"])
+        whistle_res["whistles"] = clusters["whistles"]
+        whistle_res["clusters"] = clusters["clusters"]
+        whistle_res["num_clusters"] = clusters["num_clusters"]
+    clicks_res["clicks"] = compute_click_bearings_and_snapshots(
+        y_raw=channels,
+        sr=int(sr),
+        clicks=clicks_res["clicks"],
+        mic_spacing_m=req.mic_spacing_m,
+    )
+    classified, classifier_info = _apply_click_classifier_rule(
+        clicks_res["clicks"], rule="all"
+    )
+    clicks_res["clicks"] = classified
+    gpl_res = (
+        detect_gpl_events(
+            mono,
+            int(sr),
+            fmin_hz=req.baleen_fmin_hz,
+            fmax_hz=max(req.baleen_fmax_hz, 1200.0),
+            nu=req.gpl_nu,
+        )
+        if req.detect_gpl
+        else None
+    )
+    baleen_res = (
+        detect_baleen_moans(
+            mono, int(sr), fmin_hz=req.baleen_fmin_hz, fmax_hz=req.baleen_fmax_hz
+        )
+        if req.detect_baleen
+        else None
+    )
+    detector_parameters = {
+        "click_highpass_hz": req.click_highpass_hz,
+        "min_ici_ms": req.min_ici_ms,
+        "threshold_sigma": req.threshold_sigma,
+        "buzz_threshold_ms": req.buzz_threshold_ms,
+        "whistle_fmin_hz": req.whistle_fmin_hz,
+        "whistle_fmax_hz": req.whistle_fmax_hz,
+        "snr_percentile": req.snr_percentile,
+        "gpl_nu": req.gpl_nu,
+        "detect_gpl": req.detect_gpl,
+        "detect_baleen": req.detect_baleen,
+        "mic_spacing_m": req.mic_spacing_m,
+    }
+    job_id = uuid.uuid4().hex[:12]
+    with PROJECT_ANALYSES_LOCK:
+        if len(PROJECT_ANALYSES) > 20:
+            PROJECT_ANALYSES.pop(next(iter(PROJECT_ANALYSES)), None)
+        PROJECT_ANALYSES[job_id] = {
+            "kind": "detections",
+            "project_id": project_id,
+            "file_id": file_id,
+            "filename": os.path.splitext(os.path.basename(record["filepath"]))[0],
+            "start_sec": float(req.start_sec),
+            "duration_sec": float(req.duration_sec),
+            "sample_rate": int(sr),
+            "input_audio_sha256": record.get("sha256"),
+            "detector_parameters": detector_parameters,
+            "clicks": clicks_res["clicks"],
+            "whistles": whistle_res["whistles"],
+        }
+
+    preview_step = max(1, len(mono) // 1400)
+    return {
+        "job_id": job_id,
+        "file_id": file_id,
+        "filename": record["filepath"],
+        "start_sec": float(req.start_sec),
+        "duration_sec": round(len(mono) / float(sr), 6),
+        "sample_rate": int(sr),
+        "nyquist_hz": int(sr) // 2,
+        "channels": int(channels.shape[0]),
+        "clicks_analysis": clicks_res,
+        "whistles_analysis": whistle_res,
+        "baleen_analysis": baleen_res,
+        "gpl_analysis": gpl_res,
+        "click_classifier": classifier_info,
+        "detector_parameters": detector_parameters,
+        "waveform_preview": {
+            "times": [
+                round(float(index) / sr, 5)
+                for index in range(0, len(mono), preview_step)
+            ],
+            "amplitudes": [
+                round(float(value), 5) for value in mono[::preview_step]
+            ],
+        },
+    }
+
+
+@app.post("/api/projects/{project_id}/files/{file_id}/forensics")
+def analyze_project_forensics(
+    project_id: str, file_id: str, req: ProjectForensicsRequest
+) -> dict[str, Any]:
+    """Run the Python parselmouth/Praat pipeline on an indexed native-rate slice."""
+    try:
+        record, _path = project_store.get_audio_file(project_id, file_id, db_path=PROJECT_DB_PATH)
+        samples, sr = project_store.read_audio_slice(
+            project_id, file_id, req.start_sec, req.duration_sec, db_path=PROJECT_DB_PATH
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    mono, _channels = _split_project_slice(samples)
+    try:
+        praat_res = extract_praat_features(
+            y=mono, sr=int(sr), taxon_id=req.taxon_id, max_window_sec=req.duration_sec
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Praat analysis failed: {exc}")
+    summary = praat_res["summary"]
+    job_id = uuid.uuid4().hex[:12]
+    duration = round(len(mono) / float(sr), 6)
+    with PROJECT_ANALYSES_LOCK:
+        if len(PROJECT_ANALYSES) > 20:
+            PROJECT_ANALYSES.pop(next(iter(PROJECT_ANALYSES)), None)
+        PROJECT_ANALYSES[job_id] = {
+            "kind": "forensics",
+            "project_id": project_id,
+            "file_id": file_id,
+            "filename": os.path.splitext(os.path.basename(record["filepath"]))[0],
+            "start_sec": float(req.start_sec),
+            "duration_sec": duration,
+            "sample_rate": int(sr),
+            "input_audio_sha256": record.get("sha256"),
+            "dsp_parameters": {
+                "taxon_id": req.taxon_id,
+                "praat_window_sec": req.duration_sec,
+            },
+            "summary": summary,
+        }
+    return {
+        "job_id": job_id,
+        "file_id": file_id,
+        "start_sec": float(req.start_sec),
+        "duration_sec": duration,
+        "sample_rate": int(sr),
+        "praat": {
+            "summary": summary,
+            "contours": praat_res["contours"],
+            "spectrogram_shape": praat_res["spectrogram_shape"],
+        },
+        "summary": summary,
+    }
+
+
+@app.post("/api/projects/{project_id}/measure")
+def measure_project_selection(project_id: str, req: ProjectMeasureRequest) -> dict[str, Any]:
+    """Backend peak frequency, peak power and SNR for one selection box."""
+    if req.end_sec <= req.start_sec:
+        raise HTTPException(status_code=400, detail="end_sec must be greater than start_sec.")
+    try:
+        samples, sr = project_store.read_audio_slice(
+            project_id,
+            req.file_id,
+            req.start_sec,
+            min(30.0, req.end_sec - req.start_sec),
+            db_path=PROJECT_DB_PATH,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    mono, _channels = _split_project_slice(samples)
+    try:
+        measurement = _band_measurement(mono, int(sr), req.min_hz, req.max_hz)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {**measurement, "file_id": req.file_id, "sample_rate": int(sr)}
+
+
+def _project_analysis_job(job_id: str) -> dict[str, Any]:
+    with PROJECT_ANALYSES_LOCK:
+        job = PROJECT_ANALYSES.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Project analysis job not found or expired.")
+    return dict(job)
+
+
+@app.get("/api/project-analyses/{job_id}/raven")
+def download_project_analysis_raven(job_id: str) -> Response:
+    job = _project_analysis_job(job_id)
+    if job["kind"] != "detections":
+        raise HTTPException(status_code=400, detail="This job has no detection table.")
+    table = build_raven_selection_table(
+        clicks=job["clicks"],
+        whistles=job["whistles"],
+        click_low_hz=float(job["detector_parameters"]["click_highpass_hz"]),
+        sr=int(job["sample_rate"]),
+    )
+    return _export_response(
+        table,
+        "text/tab-separated-values; charset=utf-8",
+        f"{job['filename']}_raven_selections.txt",
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sample_rate"),
+        detector_parameters=job.get("detector_parameters"),
+        extra={
+            "export_type": "raven_selection_table",
+            "job_id": job_id,
+            "project_id": job.get("project_id"),
+            "file_id": job.get("file_id"),
+            "start_sec": job.get("start_sec"),
+        },
+    )
+
+
+@app.get("/api/project-analyses/{job_id}/textgrid")
+def download_project_analysis_textgrid(job_id: str) -> Response:
+    job = _project_analysis_job(job_id)
+    start = float(job.get("start_sec", 0.0))
+    duration = float(job.get("duration_sec", 1.0))
+    if job["kind"] == "detections":
+        intervals = [
+            {
+                "start_time": max(0.0, float(w["start_sec"]) - start if start else float(w["start_sec"])),
+                "end_time": max(0.0, float(w["end_sec"]) - start if start else float(w["end_sec"])),
+                "label": f"Whistle:{w['sweep_shape']}",
+            }
+            for w in job.get("whistles", [])
+        ]
+        if not intervals:
+            intervals = [
+                {
+                    "start_time": max(0.0, float(c["time_sec"]) - 0.002),
+                    "end_time": float(c["time_sec"]) + 0.002,
+                    "label": c.get("click_species_class") or c.get("type", "click"),
+                }
+                for c in job.get("clicks", [])[:500]
+            ]
+        dsp_parameters = job.get("detector_parameters")
+        detector_parameters = job.get("detector_parameters")
+    else:
+        label = job.get("summary", {}).get("hnr_classification", "vocalization")
+        intervals = [{"start_time": 0.0, "end_time": duration, "label": label}]
+        dsp_parameters = job.get("dsp_parameters")
+        detector_parameters = None
+    textgrid = export_praat_textgrid(
+        intervals or [{"start_time": 0.0, "end_time": duration, "label": "silence"}],
+        total_duration=max(duration, 0.01),
+        tier_name="biosuite_analysis",
+    )
+    return _export_response(
+        textgrid,
+        "text/plain; charset=utf-8",
+        f"{job['filename']}.TextGrid",
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sample_rate"),
+        dsp_parameters=dsp_parameters,
+        detector_parameters=detector_parameters,
+        extra={"export_type": "praat_textgrid", "job_id": job_id},
+    )
+
+
+@app.get("/api/project-analyses/{job_id}/clicks.csv")
+def download_project_analysis_clicks_csv(job_id: str) -> Response:
+    job = _project_analysis_job(job_id)
+    if job["kind"] != "detections":
+        raise HTTPException(status_code=400, detail="This job has no click table.")
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow([
+        "ID", "Time(s)", "Amplitude", "Peak_Freq(kHz)", "Centroid(kHz)",
+        "ICI(ms)", "Type", "Species_Class", "Bearing(deg)",
+    ])
+    for click in job.get("clicks", []):
+        writer.writerow([
+            click.get("id"), click.get("time_sec"), click.get("amplitude"),
+            click.get("peak_freq_khz"), click.get("centroid_khz"), click.get("ici_ms"),
+            click.get("type"), click.get("click_species_class"), click.get("bearing_deg"),
+        ])
+    return _export_response(
+        out.getvalue(),
+        "text/csv; charset=utf-8",
+        f"{job['filename']}_clicks.csv",
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sample_rate"),
+        detector_parameters=job.get("detector_parameters"),
+        extra={"export_type": "click_detections", "job_id": job_id},
+    )
+
+
+@app.get("/api/projects/{project_id}/export/raven")
+def export_project_annotations_raven(project_id: str) -> Response:
+    """Raven Pro selection table built from SQLite annotations, with backend measurements."""
+    try:
+        project = project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+        annotations = project_store.list_project_annotations(project_id, db_path=PROJECT_DB_PATH)
+        files = project_store.list_audio_files(project_id, db_path=PROJECT_DB_PATH)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    file_lookup = {item["id"]: item for item in files}
+    out = io.StringIO()
+    writer = csv.writer(out, delimiter="\t", lineterminator="\n")
+    writer.writerow([
+        "Selection", "View", "Channel", "Begin Time (s)", "End Time (s)",
+        "Low Freq (Hz)", "High Freq (Hz)", "Delta Time (s)", "Delta Freq (Hz)",
+        "Peak Freq (Hz)", "Peak Power (dB)", "SNR (dB)", "Annotation",
+        "Confidence", "Status",
+    ])
+    for index, annotation in enumerate(annotations[:2000], start=1):
+        delta_time = float(annotation["end_sec"]) - float(annotation["start_sec"])
+        delta_freq = float(annotation["max_hz"]) - float(annotation["min_hz"])
+        peak_freq = peak_power = snr = ""
+        file_info = file_lookup.get(annotation.get("file_id"))
+        if file_info is not None:
+            try:
+                samples, sr = project_store.read_audio_slice(
+                    project_id,
+                    annotation["file_id"],
+                    float(annotation["start_sec"]),
+                    min(30.0, max(0.002, delta_time)),
+                    db_path=PROJECT_DB_PATH,
+                )
+                mono, _channels = _split_project_slice(samples)
+                measurement = _band_measurement(
+                    mono, int(sr), float(annotation["min_hz"]), float(annotation["max_hz"])
+                )
+                peak_freq = measurement["peak_freq_hz"]
+                peak_power = measurement["peak_power_db"]
+                snr = measurement["snr_db"]
+            except (ValueError, OSError, KeyError):
+                pass
+        writer.writerow([
+            index, "Spectrogram 1", 1,
+            round(float(annotation["start_sec"]), 5),
+            round(float(annotation["end_sec"]), 5),
+            round(float(annotation["min_hz"]), 2),
+            round(float(annotation["max_hz"]), 2),
+            round(delta_time, 5), round(delta_freq, 2),
+            peak_freq, peak_power, snr,
+            annotation["label"],
+            annotation.get("confidence") if annotation.get("confidence") is not None else "",
+            annotation.get("verified_status", "pending"),
+        ])
+    return _export_response(
+        out.getvalue(),
+        "text/tab-separated-values; charset=utf-8",
+        f"{project['name'].replace(' ', '_')}_raven_selections.txt",
+        dsp_parameters={"view": "Spectrogram 1", "backend": "biosuite"},
+        extra={
+            "export_type": "project_raven_selection_table",
+            "project_id": project_id,
+            "audio_files": [
+                {
+                    "filepath": item["filepath"],
+                    "sha256": item["sha256"],
+                    "sample_rate": item["sample_rate"],
+                }
+                for item in files
+            ],
+            "annotation_count": len(annotations),
+        },
+    )
+
+
+@app.get("/api/projects/{project_id}/export/textgrid")
+def export_project_annotations_textgrid(project_id: str) -> Response:
+    try:
+        project = project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+        annotations = project_store.list_project_annotations(project_id, db_path=PROJECT_DB_PATH)
+        files = project_store.list_audio_files(project_id, db_path=PROJECT_DB_PATH)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    total_duration = max(
+        [float(item["duration_sec"]) for item in files] + [0.01]
+    )
+    intervals = [
+        {
+            "start_time": float(annotation["start_sec"]),
+            "end_time": float(annotation["end_sec"]),
+            "label": annotation["label"],
+        }
+        for annotation in annotations
+    ]
+    textgrid = export_praat_textgrid(
+        intervals or [{"start_time": 0.0, "end_time": total_duration, "label": "empty"}],
+        total_duration=total_duration,
+        tier_name="annotation",
+    )
+    return _export_response(
+        textgrid,
+        "text/plain; charset=utf-8",
+        f"{project['name'].replace(' ', '_')}.TextGrid",
+        dsp_parameters={"tier": "annotation"},
+        extra={
+            "export_type": "project_praat_textgrid",
+            "project_id": project_id,
+            "audio_files": [
+                {"filepath": item["filepath"], "sha256": item["sha256"], "sample_rate": item["sample_rate"]}
+                for item in files
+            ],
+        },
+    )
+
+
+@app.get("/api/projects/{project_id}/export/csv")
+def export_project_annotations_csv(project_id: str) -> Response:
+    try:
+        project = project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+        annotations = project_store.list_project_annotations(project_id, db_path=PROJECT_DB_PATH)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow([
+        "annotation_id", "file_id", "filename", "start_sec", "end_sec",
+        "min_hz", "max_hz", "label", "confidence", "source", "verified_status",
+    ])
+    for item in annotations:
+        writer.writerow([
+            item["id"], item.get("file_id"), item.get("filename"),
+            item["start_sec"], item["end_sec"], item["min_hz"], item["max_hz"],
+            item["label"], item.get("confidence"), item.get("source"), item.get("verified_status"),
+        ])
+    return _export_response(
+        out.getvalue(),
+        "text/csv; charset=utf-8",
+        f"{project['name'].replace(' ', '_')}_annotations.csv",
+        extra={"export_type": "project_annotations_csv", "project_id": project_id},
+    )
+
+
+@app.post("/api/measure/wav")
+async def measure_wav_selection(
+    file: UploadFile = File(...),
+    min_hz: float = Form(0.0),
+    max_hz: float = Form(0.0),
+) -> dict[str, Any]:
+    """Backend peak frequency/power/SNR for a quick-mode selection clip."""
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    tmp_path = os.path.join(JOBS_ROOT, f"measure_{uuid.uuid4().hex}.wav")
+    try:
+        await _save_upload_to_path(file, tmp_path)
+        try:
+            samples, sr = sf.read(tmp_path, dtype="float32", always_2d=True)
+        except (OSError, RuntimeError, sf.LibsndfileError) as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to decode audio: {exc}")
+        mono, _channels = _split_project_slice(samples)
+        try:
+            measurement = _band_measurement(mono, int(sr), min_hz, max_hz)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {**measurement, "sample_rate": int(sr), "duration_sec": round(len(mono) / float(sr), 6)}
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 @app.websocket("/ws/projects/ltsa/{job_id}")

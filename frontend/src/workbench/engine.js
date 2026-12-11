@@ -112,6 +112,35 @@ export class PlaybackEngine {
   }
 }
 
+// Encode a mono float clip as 16-bit PCM WAV for backend measurement. This is
+// serialization only: no filtering, FFT or detection runs in the browser.
+export function encodeWavMono(samples, sampleRate) {
+  const frames = samples.length
+  const buffer = new ArrayBuffer(44 + frames * 2)
+  const view = new DataView(buffer)
+  const writeTag = (offset, tag) => {
+    for (let i = 0; i < 4; i += 1) view.setUint8(offset + i, tag.charCodeAt(i))
+  }
+  writeTag(0, 'RIFF')
+  view.setUint32(4, 36 + frames * 2, true)
+  writeTag(8, 'WAVE')
+  writeTag(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * 2, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  writeTag(36, 'data')
+  view.setUint32(40, frames * 2, true)
+  for (let i = 0; i < frames; i += 1) {
+    const clamped = Math.max(-1, Math.min(1, samples[i] || 0))
+    view.setInt16(44 + i * 2, Math.round(clamped * 32767), true)
+  }
+  return new Blob([buffer], { type: 'audio/wav' })
+}
+
 export async function decodeAudioFile(file) {
   const name = file.name?.toLowerCase() || ''
   if (name.endsWith('.wav')) {
@@ -138,10 +167,6 @@ export async function decodeAudioFile(file) {
   }
 }
 
-export function peaksFromChannels(channels, channelMode, startSec, durationSec, sampleRate, width) {
-  const samples = monoFrom(channels, channelMode)
-  return { samples, sampleRate }
-}
 
 // --- Export ---------------------------------------------------------------
 
