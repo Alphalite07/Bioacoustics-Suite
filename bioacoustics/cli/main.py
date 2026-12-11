@@ -202,5 +202,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         build_exe_main(["--mode", args.mode] + (["--onefile"] if args.onefile else []))
 
 
+def app() -> None:
+    """Console-script entry point declared as ``biosuite``."""
+    main()
+
+
 if __name__ == "__main__":
     main()

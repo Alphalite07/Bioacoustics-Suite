@@ -41,7 +41,7 @@ py-modules = ["build_exe"]
 include = ["bioacoustics*"]
 
 [project.scripts]
-biosuite = "bioacoustics.cli.main:main"
+biosuite = "bioacoustics.cli.main:app"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

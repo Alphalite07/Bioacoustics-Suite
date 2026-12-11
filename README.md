@@ -93,28 +93,29 @@ biosuite desktop
 Use the compatibility launchers `python server.py --open` and `python launch_desktop.py` if needed.
 
 ### 3. Try It in 3 Clicks (No Recording Required)
-1. Open **Overview & Demo** and click **Demo Dolphin Encounter (96 kHz)**.
-2. Watch the unified pipeline automatically run LTSA, Click/Buzz detection, Whistle contours, Praat forensics, and APLOSE boxes.
-3. Click any sidebar tab — every chart, table, and audio player is already populated and ready to explore.
+1. Click **96 kHz Dolphin** in the top toolbar (or **File → Quick demo · 96 kHz Dolphin**).
+2. The canvas workbench draws the waveform, native-rate spectrogram, power spectrum and click train immediately.
+3. Drag a box on the spectrogram to create a Raven selection, then open the **Triton LTSA**, **PAMGuard**, **AI & Forensics** and **Full Studio** preset tabs.
 
 ---
 
-## Workspaces at a Glance
+## Workbench Presets
 
-| Section | Workspace | What You Can Do |
+The workbench is an IDE-style shell with docked panes, a compact scientific toolbar, monospace cursor readouts, and resizable scrollable docks. Use the preset tabs in the top bar:
+
+| Preset | Layout | What You Can Do |
 | :--- | :--- | :--- |
-| **Workspace** | **Overview & Demo** | System hardware check, recent SQLite runs, instant synthetic Dolphin / Avian demos, 1-click upload. |
-| **Workspace** | **Tutorial & Field Guide** | Beginner walkthroughs, interactive glossary (`TKEO`, `ICI`, `GPL`, `HNR`, `NDSI`), and keyboard shortcuts. |
-| **Marine & PAM** | **Data Model & Pipeline** | PAMGuard-style 5-stage module wiring, click species band rules, presets, and 1-pass multi-tab execution. |
-| **Marine & PAM** | **Triton LTSA & Logger** | Multi-file deployment LTSAs, 5th–95th PSD percentiles, vessel/whistle/click SPL timelines, Logger Remora & Zoom-to-Raw (`0.2x`). |
-| **Marine & PAM** | **PAMGuard Workbench** | TKEO clicks, terminal buzzes, ROCCA whistle metrics + DTW clusters, Bearing-Time Display (`TDOA`), GPL & baleen moans, 1/3-octave SPL, Raven/TextGrid exports. |
-| **Marine & PAM** | **Live Radar** | Real-time microphone / hydrophone WebSocket (`/ws/radar`) oscilloscope, live spectrogram waterfall, dBFS meter & impulse detector. |
-| **Annotation & Physics** | **APLOSE Studio** | Draw & verify time-frequency bounding boxes (`A`/`R` shortcuts), AI uncertainty sorting, Raven/CSV import, and 1-click crop to training set. |
-| **Annotation & Physics** | **Praat Forensics** | Fundamental pitch (`F0`), Jitter, Shimmer, HNR, intensity, Burg formants (`F1–F3`), MFCCs, `.TextGrid` & `*_omni.npz` reports. |
-| **Annotation & Physics** | **Slicer & Classifier** | Strip video/audio into vocalization clips, compute call rate & ICI, classify calls, and explore the **3D PCA Neural Space**. |
-| **Scale, Vision & AI** | **Batch & Actograms** | Bulk folder/multi-file acoustic processing + 24-hour diel & lunar presence heatmaps (`ZIP` + Data Dictionary export). |
-| **Scale, Vision & AI** | **Optional Multimodal Sync** | Attach an offset video to a deployment, seek it from acoustic LTSA time, and optionally view YOLO/ByteTrack tracking overlays. |
-| **Scale, Vision & AI** | **AI Studio & Data** | Train custom acoustic models, dolphin dorsal-fin / wildlife Photo ID, stream HuggingFace datasets, upload ZIPs & train CSV behavior ML. |
+| **Raven Pro** | Synchronized waveform + high-resolution spectrogram + instant power spectrum slice + bottom selection table | Drag numbered selection boxes, edit the Raven columns, press `Space` to play the selected box, and read the linked `t = … s · f = … · -38.4 dB re 1 µPa` cursor. |
+| **Triton LTSA** | Full-width deployment LTSA on top + pick-and-zoom spectrogram below + Triton control panel | Click the LTSA to lazy-load that slice, shift-drag a viewport box, set `tave`/`dfreq`, brightness and contrast, and log species effort. |
+| **PAMGuard** | Module chain on the left + Bearing–Time display and whistle spectrogram in the centre + click inspector on the right | Enable/disable processing modules, inspect TKEO clicks by band (`Delphinid`, `NBHF`, `Sperm Whale`, `Buzz`), and view click waveform, spectrum and ICI histogram (`ICI ≤ 12 ms`). |
+| **AI & Forensics** | Spectrogram + APLOSE uncertainty-first review queue + Praat panel + AI Studio metrics | Accept/reject with `A`/`R`, relabel with `E`, run 1-click active learning retrain, and inspect the confusion matrix and round history. |
+| **Full Studio** | Toggleable LTSA, waveform, BTDisplay, inspector and selection table | Build a custom multi-pane view and export any composition. |
+
+**Display controls** redraw on the client canvas at 60 fps: brightness, contrast, colormap (`Grayscale` Raven, `Inverted Grayscale`, `Viridis`, `Magma`, `Inferno`, `Jet` Triton), FFT size (`256–4096`), window (`Hann`, `Hamming`, `Blackman`), overlap (`50%`, `75%`, `90%`), time/frequency zoom buttons, mouse-wheel zoom and drag pan. Overlay layers toggle Raven selections, AI detections, whistle contours, TKEO clicks and Praat pitch/formants.
+
+**Theme** switches between **Classic Scientific Light** (crisp light grey, grayscale spectrogram, ideal for thesis figures) and **Dark Studio Pro**. **Export Thesis Figure** writes the active canvas at **300 DPI PNG** or **SVG**, including axes, colourbar, overlays and scale bars.
+
+Ultrasonic playback uses the Web Audio API with `1.0×`, `0.5×`, `0.25×` and `0.1×` time expansion, plus loop-selection, so 96–500 kHz calls become audible. WAV files are parsed in the browser at their native sample rate; they are never resampled on load.
 
 ---
 
