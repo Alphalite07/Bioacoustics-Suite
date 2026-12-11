@@ -79,7 +79,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     benchmark_parser.add_argument("--ground-truth")
     benchmark_parser.add_argument("--output-dir", default="benchmarks")
     benchmark_parser.add_argument("--seed", type=int, default=42)
-    benchmark_parser.add_argument("--snr-levels", nargs="+", type=float, default=[20, 10, 5, 0, -5])
+    from ..benchmark import DEFAULT_SNR_LEVELS
+
+    benchmark_parser.add_argument(
+        "--snr-levels", nargs="+", type=float, default=list(DEFAULT_SNR_LEVELS)
+    )
     benchmark_parser.add_argument("--duration-sec", type=float, default=3.0)
     benchmark_parser.add_argument("--iou-threshold", type=float, default=0.1)
     benchmark_parser.add_argument("--chunk-seconds", type=float, default=30.0)

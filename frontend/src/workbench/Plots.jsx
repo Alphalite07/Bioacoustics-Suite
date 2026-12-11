@@ -202,11 +202,13 @@ export function WaveformPlot({
       yFormatter: (value) => value.toFixed(2),
       xTicks: 6, yTicks: 2,
     })
-    context.font = SMALL
-    context.fillStyle = pal.muted
-    context.textAlign = 'left'
-    context.textBaseline = 'top'
-    context.fillText(title || 'Waveform', left + 4, top + 3)
+    if (title) {
+      context.font = SMALL
+      context.fillStyle = pal.muted
+      context.textAlign = 'left'
+      context.textBaseline = 'top'
+      context.fillText(title, left + 4, top + 3)
+    }
   }, [samples, sampleRate, view, palette, playhead, gain, channelLabel, title])
 
   const ref = useCanvas(draw, [samples, sampleRate, view, palette, playhead, gain])
@@ -223,11 +225,12 @@ export function WaveformPlot({
     onSeek(view.startSec + ratio * view.durationSec)
   }
 
+  const fill = height === 'fill'
   return (
     <canvas
       ref={merged}
-      className="wk-canvas"
-      style={{ height, width: '100%' }}
+      className={`wk-canvas ${fill ? 'is-fill' : ''}`}
+      style={fill ? { width: '100%' } : { height, width: '100%' }}
       onClick={seek}
     />
   )
@@ -463,11 +466,12 @@ export function SpectrogramPlot({
     return -1
   }
 
+  const fill = height === 'fill'
   return (
     <canvas
       ref={merged}
-      className="wk-canvas"
-      style={{ height, width: '100%', cursor: tool === 'select' ? 'crosshair' : 'default' }}
+      className={`wk-canvas ${fill ? 'is-fill' : ''}`}
+      style={{ ...(fill ? { width: '100%' } : { height }), cursor: tool === 'select' ? 'crosshair' : 'default' }}
       onMouseMove={(event) => {
         const point = pointFor(event)
         onHover?.({ ...point, db: dbAt(point) })
@@ -591,7 +595,7 @@ export function SpectrumPlot({
 
 export function LtsaPlot({
   ltsa, palette, viewport, onPick, onViewportChange, height = 220, canvasRef,
-  cmap = 'jet', brightness = 0, contrast = 0,
+  cmap = 'jet', brightness = 0, contrast = 1,
 }) {
   const [drag, setDrag] = useState(null)
   const draw = useCallback((context, width, heightPx) => {

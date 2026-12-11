@@ -60,6 +60,7 @@ from .config import (
     get_resource_path,
 )
 from .dataset import compile_image_dataset, train_acoustic_model
+from .indices import compute_indices as compute_diversity_indices
 from .dolphin import (
     build_raven_selection_table,
     check_external_bioacoustic_backends,
@@ -880,6 +881,12 @@ class ProjectForensicsRequest(BaseModel):
     taxon_id: str = "universal"
 
 
+class ProjectIndicesRequest(BaseModel):
+    file_id: str
+    start_sec: float = 0.0
+    duration_sec: float = 60.0
+
+
 class ProjectMeasureRequest(BaseModel):
     file_id: str
     start_sec: float = Field(..., ge=0.0)
@@ -1393,6 +1400,299 @@ def export_project_annotations_csv(project_id: str) -> Response:
         f"{project['name'].replace(' ', '_')}_annotations.csv",
         extra={"export_type": "project_annotations_csv", "project_id": project_id},
     )
+
+
+def _latex_escape(value: Any) -> str:
+    text = str(value)
+    for source, target in (
+        ("\\", r"\textbackslash{}"), ("&", r"\&"), ("%", r"\%"), ("$", r"\$"),
+        ("#", r"\#"), ("_", r"\_"), ("{", r"\{"), ("}", r"\}"),
+        ("~", r"\textasciitilde{}"), ("^", r"\textasciicircum{}"),
+    ):
+        text = text.replace(source, target)
+    return text
+
+
+def _zip_response(entries: dict[str, str | bytes], filename: str) -> Response:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, content in entries.items():
+            data = content.encode("utf-8") if isinstance(content, str) else content
+            archive.writestr(name, data)
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _indices_csv(rows: list[dict[str, Any]]) -> str:
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow([
+        "file_id", "filename", "start_sec", "duration_sec", "sample_rate",
+        "ACI", "ADI", "AEI", "BIO", "NDSI", "band_low_hz", "band_high_hz",
+    ])
+    for row in rows:
+        writer.writerow([
+            row.get("file_id"), row.get("filename"), row.get("start_sec"),
+            row.get("duration_sec"), row.get("sample_rate"),
+            row.get("aci"), row.get("adi"), row.get("aei"), row.get("bio"), row.get("ndsi"),
+            (row.get("band_hz") or [None, None])[0], (row.get("band_hz") or [None, None])[1],
+        ])
+    return out.getvalue()
+
+
+def _summary_tex(title: str, rows: list[tuple[str, Any]], *, index_rows: list[dict[str, Any]]) -> str:
+    lines = [
+        r"\begin{table}[htbp]",
+        r"\centering",
+        f"\\caption{{{_latex_escape(title)}}}",
+        r"\begin{tabular}{lr}",
+        r"\hline",
+        r"Metric & Value \\",
+        r"\hline",
+    ]
+    for label, value in rows:
+        if isinstance(value, float):
+            rendered = f"{value:.4f}"
+        else:
+            rendered = _latex_escape(value)
+        lines.append(f"{_latex_escape(label)} & {rendered} \\\\")
+    if index_rows:
+        lines.append(r"\hline")
+        means = {
+            key: sum(float(row.get(key) or 0.0) for row in index_rows) / len(index_rows)
+            for key in ("aci", "adi", "aei", "bio", "ndsi")
+        }
+        for key, label in (("aci", "Mean ACI"), ("adi", "Mean ADI"), ("aei", "Mean AEI"),
+                           ("bio", "Mean BIO"), ("ndsi", "Mean NDSI")):
+            lines.append(f"{label} & {means[key]:.4f} \\\\")
+    lines.extend([r"\hline", r"\end{tabular}", r"\end{table}"])
+    return "\n".join(lines) + "\n"
+
+
+def _project_index_rows(project_id: str, files: list[dict[str, Any]], limit: int = 8) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in files[:limit]:
+        try:
+            samples, sr = project_store.read_audio_slice(
+                project_id, item["id"], 0.0,
+                min(60.0, float(item.get("duration_sec") or 60.0)),
+                db_path=PROJECT_DB_PATH,
+            )
+            mono, _channels = _split_project_slice(samples)
+            result = compute_diversity_indices(mono, int(sr))
+            rows.append({
+                **result, "file_id": item["id"], "filename": item.get("filename"),
+                "start_sec": 0.0,
+            })
+        except (ValueError, KeyError, OSError):
+            continue
+    return rows
+
+
+@app.get("/api/project-analyses/{job_id}/bundle.zip")
+def download_analysis_thesis_bundle(job_id: str) -> Response:
+    """Zip one analysis into a thesis-ready, reproducible bundle."""
+    job = _project_analysis_job(job_id)
+    if job["kind"] != "detections":
+        raise HTTPException(status_code=400, detail="This job has no detection tables.")
+    start = float(job.get("start_sec", 0.0))
+    duration = float(job.get("duration_sec", 1.0))
+    table = build_raven_selection_table(
+        clicks=job["clicks"], whistles=job["whistles"],
+        click_low_hz=float(job["detector_parameters"]["click_highpass_hz"]),
+        sr=int(job["sample_rate"]),
+    )
+    intervals = [
+        {
+            "start_time": max(0.0, float(w["start_sec"]) - start),
+            "end_time": max(0.0, float(w["end_sec"]) - start),
+            "label": f"Whistle:{w['sweep_shape']}",
+        }
+        for w in job.get("whistles", [])
+    ]
+    if not intervals:
+        intervals = [
+            {"start_time": max(0.0, float(c["time_sec"]) - 0.002),
+             "end_time": float(c["time_sec"]) + 0.002,
+             "label": c.get("click_species_class") or c.get("type", "click")}
+            for c in job.get("clicks", [])[:500]
+        ]
+    textgrid = export_praat_textgrid(
+        intervals or [{"start_time": 0.0, "end_time": max(duration, 0.01), "label": "silence"}],
+        total_duration=max(duration, 0.01), tier_name="biosuite_analysis",
+    )
+    click_csv = io.StringIO()
+    click_writer = csv.writer(click_csv)
+    click_writer.writerow(["ID", "Time(s)", "Amplitude", "Peak_Freq(kHz)", "Centroid(kHz)",
+                           "ICI(ms)", "Type", "Species_Class", "Bearing(deg)"])
+    for click in job.get("clicks", []):
+        click_writer.writerow([
+            click.get("id"), click.get("time_sec"), click.get("amplitude"),
+            click.get("peak_freq_khz"), click.get("centroid_khz"), click.get("ici_ms"),
+            click.get("type"), click.get("click_species_class"), click.get("bearing_deg"),
+        ])
+    whistle_csv = io.StringIO()
+    whistle_writer = csv.writer(whistle_csv)
+    whistle_writer.writerow(["ID", "Start(s)", "End(s)", "Min_Hz", "Max_Hz", "Sweep", "Duration(s)"])
+    for index, whistle in enumerate(job.get("whistles", []), start=1):
+        whistle_writer.writerow([
+            whistle.get("id", index), whistle.get("start_sec"), whistle.get("end_sec"),
+            whistle.get("min_hz"), whistle.get("max_hz"), whistle.get("sweep_shape"),
+            (float(whistle.get("end_sec", 0)) - float(whistle.get("start_sec", 0))),
+        ])
+    index_rows: list[dict[str, Any]] = []
+    if job.get("project_id") and job.get("file_id"):
+        try:
+            samples, sr = project_store.read_audio_slice(
+                job["project_id"], job["file_id"], start, max(1.0, min(60.0, duration)),
+                db_path=PROJECT_DB_PATH,
+            )
+            mono, _channels = _split_project_slice(samples)
+            index_rows.append({
+                **compute_diversity_indices(mono, int(sr)),
+                "file_id": job["file_id"], "filename": job["filename"], "start_sec": start,
+            })
+        except (ValueError, KeyError, OSError):
+            pass
+    manifest = build_run_manifest(
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sample_rate"),
+        dsp_parameters={"backend": "biosuite", "mode": "slice-analysis"},
+        detector_parameters=job.get("detector_parameters"),
+        extra={
+            "export_type": "thesis_bundle",
+            "job_id": job_id,
+            "filename": job.get("filename"),
+            "start_sec": start,
+            "duration_sec": duration,
+            "n_clicks": len(job.get("clicks", [])),
+            "n_whistles": len(job.get("whistles", [])),
+        },
+    )
+    summary_rows = [
+        ("Recording", job.get("filename")),
+        ("Start (s)", start), ("Duration (s)", duration),
+        ("Clicks", len(job.get("clicks", []))), ("Whistles", len(job.get("whistles", []))),
+        ("Sample rate (Hz)", job.get("sample_rate")),
+    ]
+    entries = {
+        "raven_selections.txt": table,
+        "annotations.TextGrid": textgrid,
+        "clicks.csv": click_csv.getvalue(),
+        "whistles.csv": whistle_csv.getvalue(),
+        "acoustic_indices.csv": _indices_csv(index_rows),
+        "run_manifest.json": json.dumps(manifest, indent=2, sort_keys=True),
+        "summary.tex": _summary_tex(f"Bioacoustics analysis: {job.get('filename', '')}", summary_rows, index_rows=index_rows),
+    }
+    return _zip_response(entries, f"{Path(job['filename']).stem}_thesis_bundle.zip")
+
+
+@app.get("/api/projects/{project_id}/export/bundle.zip")
+def export_project_thesis_bundle(project_id: str) -> Response:
+    """Zip annotations, indices, manifest and LaTeX summary for a deployment."""
+    try:
+        project = project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+        files = project_store.list_audio_files(project_id, db_path=PROJECT_DB_PATH)
+        annotations = project_store.list_project_annotations(project_id, db_path=PROJECT_DB_PATH)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    raven = export_project_annotations_raven(project_id).body.decode("utf-8")
+    textgrid = export_project_annotations_textgrid(project_id).body.decode("utf-8")
+    annotations_csv = export_project_annotations_csv(project_id).body.decode("utf-8")
+    events = io.StringIO()
+    writer = csv.writer(events)
+    writer.writerow(["ID", "File", "Start(s)", "End(s)", "Low_Hz", "High_Hz", "Label",
+                     "Confidence", "Source", "Status"])
+    for index, item in enumerate(annotations, start=1):
+        writer.writerow([
+            index, item.get("filename"), item.get("start_sec"), item.get("end_sec"),
+            item.get("min_hz"), item.get("max_hz"), item.get("label"),
+            item.get("confidence"), item.get("source"), item.get("verified_status"),
+        ])
+    index_rows = _project_index_rows(project_id, files)
+    manifest = build_run_manifest(
+        sample_rate=(files[0]["sample_rate"] if files else None),
+        dsp_parameters={"backend": "biosuite", "mode": "project-annotations"},
+        extra={
+            "export_type": "thesis_bundle",
+            "project_id": project_id,
+            "project_name": project["name"],
+            "annotation_count": len(annotations),
+            "audio_files": [
+                {"filepath": item["filepath"], "sha256": item["sha256"],
+                 "sample_rate": item["sample_rate"], "duration_sec": item["duration_sec"]}
+                for item in files
+            ],
+        },
+    )
+    summary_rows = [
+        ("Project", project["name"]),
+        ("Audio files", len(files)),
+        ("Annotations", len(annotations)),
+        ("Accepted", sum(1 for a in annotations if a.get("verified_status") == "accepted")),
+        ("Rejected", sum(1 for a in annotations if a.get("verified_status") == "rejected")),
+    ]
+    entries = {
+        "raven_selections.txt": raven,
+        "annotations.TextGrid": textgrid,
+        "annotations.csv": annotations_csv,
+        "detections.csv": events.getvalue(),
+        "acoustic_indices.csv": _indices_csv(index_rows),
+        "run_manifest.json": json.dumps(manifest, indent=2, sort_keys=True),
+        "summary.tex": _summary_tex(f"Deployment summary: {project['name']}", summary_rows, index_rows=index_rows),
+    }
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", project["name"]).strip("_") or "project"
+    return _zip_response(entries, f"{safe_name}_thesis_bundle.zip")
+
+
+@app.post("/api/indices")
+async def soundscape_indices_upload(file: UploadFile = File(...)) -> dict[str, Any]:
+    """ACI, ADI, AEI, BIO and NDSI for an uploaded quick-mode clip."""
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    tmp_path = os.path.join(JOBS_ROOT, f"indices_{uuid.uuid4().hex}.wav")
+    try:
+        await _save_upload_to_path(file, tmp_path)
+        try:
+            samples, sr = sf.read(tmp_path, dtype="float32", always_2d=True)
+        except (OSError, RuntimeError, sf.LibsndfileError) as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to decode audio: {exc}")
+        mono, _channels = _split_project_slice(samples)
+        try:
+            return compute_diversity_indices(mono, int(sr))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+@app.post("/api/projects/{project_id}/indices")
+def project_soundscape_indices(project_id: str, req: ProjectIndicesRequest) -> dict[str, Any]:
+    """Soundscape indices for one project slice, streamed from disk."""
+    try:
+        samples, sr = project_store.read_audio_slice(
+            project_id,
+            req.file_id,
+            max(0.0, req.start_sec),
+            max(1.0, min(300.0, req.duration_sec)),
+            db_path=PROJECT_DB_PATH,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    mono, _channels = _split_project_slice(samples)
+    try:
+        result = compute_diversity_indices(mono, int(sr))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {**result, "file_id": req.file_id, "start_sec": req.start_sec}
 
 
 @app.post("/api/measure/wav")
@@ -2305,6 +2605,88 @@ def download_dolphin_raven(job_id: str) -> Response:
         hydrophone_sensitivity_dbv_re_1uPa=job.get("hydrophone_sensitivity_dbv_re_1uPa"),
         extra={"job_id": job_id, "export_type": "raven_selection_table"},
     )
+
+
+@app.get("/api/dolphin/jobs/{job_id}/bundle.zip")
+def download_dolphin_thesis_bundle(job_id: str) -> Response:
+    """Zip a quick-mode dolphin analysis into a thesis-ready bundle."""
+    job = state.dolphin_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Dolphin job not found.")
+    clicks = job.get("clicks", [])
+    whistles = job.get("whistles", [])
+    duration = float(job.get("duration_sec") or 1.0)
+    click_csv = io.StringIO()
+    writer = csv.writer(click_csv)
+    writer.writerow(["ID", "Time(s)", "Amplitude", "Peak_Freq(kHz)", "Centroid(kHz)",
+                     "ICI(ms)", "Type", "Species_Class", "Bearing(deg)"])
+    for click in clicks:
+        writer.writerow([
+            click.get("id"), click.get("time_sec"), click.get("amplitude"),
+            click.get("peak_freq_khz"), click.get("centroid_khz"), click.get("ici_ms"),
+            click.get("type"), click.get("click_species_class"), click.get("bearing_deg"),
+        ])
+    whistle_csv = io.StringIO()
+    whistle_writer = csv.writer(whistle_csv)
+    whistle_writer.writerow(["ID", "Start(s)", "End(s)", "Min_Hz", "Max_Hz", "Sweep", "Duration(s)"])
+    for index, whistle in enumerate(whistles, start=1):
+        whistle_writer.writerow([
+            whistle.get("id", index), whistle.get("start_sec"), whistle.get("end_sec"),
+            whistle.get("min_hz"), whistle.get("max_hz"), whistle.get("sweep_shape"),
+            float(whistle.get("end_sec", 0)) - float(whistle.get("start_sec", 0)),
+        ])
+    intervals = [
+        {"start_time": float(w.get("start_sec", 0)), "end_time": float(w.get("end_sec", 0)),
+         "label": f"Whistle:{w.get('sweep_shape', 'contour')}"}
+        for w in whistles
+    ]
+    if not intervals:
+        intervals = [
+            {"start_time": max(0.0, float(c["time_sec"]) - 0.002),
+             "end_time": float(c["time_sec"]) + 0.002,
+             "label": c.get("click_species_class") or c.get("type", "click")}
+            for c in clicks[:500]
+        ]
+    textgrid = export_praat_textgrid(
+        intervals or [{"start_time": 0.0, "end_time": duration, "label": "silence"}],
+        total_duration=max(duration, 0.01), tier_name="dolphin_analysis",
+    )
+    index_rows = []
+    if job.get("y") is not None and job.get("sr"):
+        try:
+            index_rows.append({
+                **compute_diversity_indices(np.asarray(job["y"], dtype=np.float32), int(job["sr"])),
+                "filename": job.get("full_filename"), "start_sec": 0.0,
+            })
+        except ValueError:
+            pass
+    manifest = build_run_manifest(
+        input_audio_sha256=job.get("input_audio_sha256"),
+        sample_rate=job.get("sr"),
+        dsp_parameters={"backend": "biosuite", "mode": "dolphin-quick"},
+        detector_parameters=job.get("detector_parameters"),
+        hydrophone_sensitivity_dbv_re_1uPa=job.get("hydrophone_sensitivity_dbv_re_1uPa"),
+        extra={
+            "export_type": "thesis_bundle", "job_id": job_id,
+            "filename": job.get("full_filename"), "n_clicks": len(clicks),
+            "n_whistles": len(whistles),
+        },
+    )
+    summary_rows = [
+        ("Recording", job.get("full_filename")), ("Duration (s)", duration),
+        ("Clicks", len(clicks)), ("Whistles", len(whistles)),
+        ("Sample rate (Hz)", job.get("sr")),
+    ]
+    entries = {
+        "raven_selections.txt": job.get("raven_tsv", ""),
+        "annotations.TextGrid": textgrid,
+        "clicks.csv": click_csv.getvalue(),
+        "whistles.csv": whistle_csv.getvalue(),
+        "acoustic_indices.csv": _indices_csv(index_rows),
+        "run_manifest.json": json.dumps(manifest, indent=2, sort_keys=True),
+        "summary.tex": _summary_tex(f"Dolphin analysis: {job.get('full_filename', '')}", summary_rows, index_rows=index_rows),
+    }
+    return _zip_response(entries, f"{job['filename']}_thesis_bundle.zip")
 
 
 @app.get("/api/dolphin/jobs/{job_id}/clicks.csv")

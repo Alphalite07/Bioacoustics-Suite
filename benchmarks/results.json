@@ -12,99 +12,144 @@
         "false_positives_per_hour": 0.0,
         "precision": 1.0,
         "recall": 1.0,
-        "true_positives": 11
+        "true_positives": 18
       },
       "sample_rate": 96000,
       "snr_db": 20.0,
       "stimuli": {
-        "buzz_pulses": 8,
-        "isolated_clicks": 3,
-        "measured_snr_db": 19.991,
-        "noise_rms": 0.003452436834372278,
+        "buzz_pulses": 12,
+        "isolated_clicks": 6,
+        "measured_snr_db": 20.0,
+        "noise_rms": 0.06662228099824186,
+        "snr_band_hz": [
+          2000.0,
+          43200.0
+        ],
         "whistles": 1
       }
     },
     {
       "duration_sec": 3.0,
       "metrics": {
-        "f1": 1.0,
+        "f1": 0.972973,
         "false_negatives": 0,
-        "false_positives": 0,
-        "false_positives_per_hour": 0.0,
-        "precision": 1.0,
+        "false_positives": 1,
+        "false_positives_per_hour": 1200.0,
+        "precision": 0.947368,
         "recall": 1.0,
-        "true_positives": 11
+        "true_positives": 18
       },
       "sample_rate": 96000,
       "snr_db": 10.0,
       "stimuli": {
-        "buzz_pulses": 8,
-        "isolated_clicks": 3,
-        "measured_snr_db": 10.006,
-        "noise_rms": 0.010917563874477895,
+        "buzz_pulses": 12,
+        "isolated_clicks": 6,
+        "measured_snr_db": 10.0,
+        "noise_rms": 0.20652683456567944,
+        "snr_band_hz": [
+          2000.0,
+          43200.0
+        ],
         "whistles": 1
       }
     },
     {
       "duration_sec": 3.0,
       "metrics": {
-        "f1": 1.0,
+        "f1": 0.857143,
         "false_negatives": 0,
-        "false_positives": 0,
-        "false_positives_per_hour": 0.0,
-        "precision": 1.0,
+        "false_positives": 6,
+        "false_positives_per_hour": 7200.0,
+        "precision": 0.75,
         "recall": 1.0,
-        "true_positives": 11
+        "true_positives": 18
       },
       "sample_rate": 96000,
       "snr_db": 5.0,
       "stimuli": {
-        "buzz_pulses": 8,
-        "isolated_clicks": 3,
-        "measured_snr_db": 4.998,
-        "noise_rms": 0.019414479045768807,
+        "buzz_pulses": 12,
+        "isolated_clicks": 6,
+        "measured_snr_db": 5.0,
+        "noise_rms": 0.35587618607007526,
+        "snr_band_hz": [
+          2000.0,
+          43200.0
+        ],
         "whistles": 1
       }
     },
     {
       "duration_sec": 3.0,
       "metrics": {
-        "f1": 1.0,
+        "f1": 0.857143,
         "false_negatives": 0,
-        "false_positives": 0,
-        "false_positives_per_hour": 0.0,
-        "precision": 1.0,
+        "false_positives": 6,
+        "false_positives_per_hour": 7200.0,
+        "precision": 0.75,
         "recall": 1.0,
-        "true_positives": 11
+        "true_positives": 18
       },
       "sample_rate": 96000,
       "snr_db": 0.0,
       "stimuli": {
-        "buzz_pulses": 8,
-        "isolated_clicks": 3,
-        "measured_snr_db": 0.004,
-        "noise_rms": 0.03452436834372278,
+        "buzz_pulses": 12,
+        "isolated_clicks": 6,
+        "measured_snr_db": 0.0,
+        "noise_rms": 0.695498773719096,
+        "snr_band_hz": [
+          2000.0,
+          43200.0
+        ],
         "whistles": 1
       }
     },
     {
       "duration_sec": 3.0,
       "metrics": {
-        "f1": 1.0,
+        "f1": 0.857143,
         "false_negatives": 0,
-        "false_positives": 0,
-        "false_positives_per_hour": 0.0,
-        "precision": 1.0,
+        "false_positives": 6,
+        "false_positives_per_hour": 7200.0,
+        "precision": 0.75,
         "recall": 1.0,
-        "true_positives": 11
+        "true_positives": 18
       },
       "sample_rate": 96000,
       "snr_db": -5.0,
       "stimuli": {
-        "buzz_pulses": 8,
-        "isolated_clicks": 3,
-        "measured_snr_db": -5.003,
-        "noise_rms": 0.06139397337024181,
+        "buzz_pulses": 12,
+        "isolated_clicks": 6,
+        "measured_snr_db": -5.0,
+        "noise_rms": 1.1314741450013692,
+        "snr_band_hz": [
+          2000.0,
+          43200.0
+        ],
+        "whistles": 1
+      }
+    },
+    {
+      "duration_sec": 3.0,
+      "metrics": {
+        "f1": 0.4,
+        "false_negatives": 12,
+        "false_positives": 6,
+        "false_positives_per_hour": 7200.0,
+        "precision": 0.5,
+        "recall": 0.333333,
+        "true_positives": 6
+      },
+      "sample_rate": 96000,
+      "snr_db": -10.0,
+      "stimuli": {
+        "buzz_pulses": 12,
+        "isolated_clicks": 6,
+        "measured_snr_db": -10.0,
+        "noise_rms": 2.115360611999483,
+        "snr_band_hz": [
+          2000.0,
+          43200.0
+        ],
         "whistles": 1
       }
     }

@@ -97,9 +97,13 @@ def test_snr_benchmark_is_seeded_and_writes_thesis_reports(tmp_path):
 def test_synthetic_snr_precision_recall_regression(tmp_path):
     result = run_snr_benchmark(output_dir=str(tmp_path / "stress"))
 
-    assert all(row["metrics"]["precision"] >= 0.9 for row in result["rows"])
-    assert all(row["metrics"]["recall"] >= 0.95 for row in result["rows"])
-    assert all(row["metrics"]["f1"] >= 0.9 for row in result["rows"])
+    # Realistic 1/f^2 ambient noise and transient clutter reduce precision at
+    # low SNR instead of the old perfect 1.0/1.0 curve.
+    assert all(row["metrics"]["precision"] >= 0.45 for row in result["rows"])
+    assert all(row["metrics"]["recall"] >= 0.3 for row in result["rows"])
+    assert all(row["metrics"]["f1"] >= 0.35 for row in result["rows"])
+    assert result["rows"][0]["metrics"]["f1"] > result["rows"][-1]["metrics"]["f1"]
+    assert (tmp_path / "stress" / "snr_degradation.png").is_file()
 
 
 def test_streaming_benchmark_matches_full_load_and_preserves_boundary_events(

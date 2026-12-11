@@ -298,8 +298,9 @@ const CONTROL_POINTS = {
   magma: [[0, 0, 4], [81, 18, 124], [183, 55, 121], [252, 137, 97], [252, 253, 191]],
   inferno: [[0, 0, 4], [87, 16, 110], [188, 55, 84], [249, 142, 9], [252, 255, 164]],
   jet: [[0, 0, 131], [0, 128, 255], [0, 255, 128], [255, 255, 0], [255, 0, 0], [128, 0, 0]],
-  grayscale: [[0, 0, 0], [255, 255, 255]],
-  grayInverted: [[255, 255, 255], [0, 0, 0]],
+  // Raven Pro: white paper, dark ink for strong signals.
+  grayscale: [[255, 255, 255], [0, 0, 0]],
+  grayInverted: [[0, 0, 0], [255, 255, 255]],
 }
 
 const lutCache = new Map()
@@ -328,7 +329,7 @@ export function renderSpectrogramImage(tile, target, options = {}) {
   const {
     cmap = 'grayscale',
     brightness = 0,
-    contrast = 0,
+    contrast = 1,
     floorDb = -110,
     ceilingDb = -20,
   } = options
@@ -339,12 +340,15 @@ export function renderSpectrogramImage(tile, target, options = {}) {
   const image = context.createImageData(tile.columns, tile.bins)
   const data = image.data
   const span = Math.max(1, ceilingDb - floorDb)
-  const gain = 1 + contrast * 1.5
+  // Brightness is a display offset in dB; contrast is a linear multiplier
+  // around the mid-grey point, so 1.00x is unchanged.
+  const gain = Math.max(0.05, contrast)
+  const offset = brightness / span
   for (let column = 0; column < tile.columns; column += 1) {
     const source = column * tile.bins
     for (let bin = 0; bin < tile.bins; bin += 1) {
       let normalized = (tile.db[source + bin] - floorDb) / span
-      normalized = (normalized - 0.5) * gain + 0.5 + brightness
+      normalized = (normalized - 0.5) * gain + 0.5 + offset
       const index = Math.max(0, Math.min(255, Math.round(normalized * 255)))
       const targetIndex = ((tile.bins - 1 - bin) * tile.columns + column) * 4
       data[targetIndex] = lut[index * 3]

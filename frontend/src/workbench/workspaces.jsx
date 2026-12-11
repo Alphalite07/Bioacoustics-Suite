@@ -41,12 +41,13 @@ export function SpecControls({ wb, compact = false }) {
       <Field label="Colormap">
         <SelectField value={wb.spec.cmap} onChange={(value) => wb.setSpec({ cmap: value })} options={CMAPS} width={148} />
       </Field>
-      <Slider label="Brightness" value={wb.spec.brightness} min={-0.5} max={0.5} step={0.01}
+      <Slider label="Brightness" value={wb.spec.brightness} min={-30} max={30} step={1}
         onChange={(value) => wb.setSpec({ brightness: value })}
-        display={wb.spec.brightness.toFixed(2)} />
-      <Slider label="Contrast" value={wb.spec.contrast} min={-0.9} max={2} step={0.05}
+        display={`${wb.spec.brightness > 0 ? '+' : ''}${wb.spec.brightness.toFixed(0)} dB`} />
+      <Slider label="Contrast" value={wb.spec.contrast} min={0.25} max={4} step={0.05}
         onChange={(value) => wb.setSpec({ contrast: value })}
         display={`${wb.spec.contrast.toFixed(2)}×`} />
+      <ToolButton title="Reset brightness, contrast and frequency limits" onClick={wb.resetDisplay}>Reset</ToolButton>
       <Field label="FFT">
         <SelectField value={String(wb.spec.fftSize)} onChange={(value) => wb.setSpec({ fftSize: Number(value) })}
           options={['256', '512', '1024', '2048', '4096']} width={72} />
@@ -138,9 +139,12 @@ function SpectrogramPanel({ wb, height = 280, showControls = true, canvasRef }) 
   return (
     <div className="wk-panel">
       <div className="wk-panel-head">
-        <span className="wk-panel-title">Spectrogram · {(wb.view.highFreq / 1000).toFixed(1)} kHz · FFT {wb.spec.fftSize}</span>
+        <span className="wk-panel-title">
+          Spectrogram · fs {wb.audio ? (wb.audio.sampleRate / 1000).toFixed(1) : '--'} kHz
+          {' '}(0–{wb.audio ? (wb.audio.sampleRate / 2000).toFixed(1) : '--'} kHz) · FFT {wb.spec.fftSize}
+        </span>
         <span className="wk-mono wk-panel-meta">
-          {wb.audio ? `${(wb.audio.sampleRate / 1000).toFixed(3)} kHz` : 'no audio'} · {wb.spec.window} · {wb.spec.overlap}%
+          {wb.spec.window} · {wb.spec.overlap}% overlap
         </span>
       </div>
       {showControls && <SpecControls wb={wb} />}
@@ -202,10 +206,10 @@ export function RavenWorkspace({ wb }) {
             palette={wb.palette}
             playhead={wb.playhead}
             onSeek={wb.seekTo}
-            height={100}
+            height={84}
           />
         </div>
-        <SpectrogramPanel wb={wb} height={300} canvasRef={specRef} />
+        <SpectrogramPanel wb={wb} height="fill" canvasRef={specRef} />
       </div>
       <aside className="wk-right-dock">
         <div className="wk-panel">
@@ -286,10 +290,12 @@ export function TritonWorkspace({ wb }) {
           <Field label="Time span">
             <NumberField value={wb.sliceDuration} onChange={wb.setSliceDuration} min={1} max={60} step={1} suffix="s" />
           </Field>
-          <Slider label="Brightness" value={wb.spec.brightness} min={-0.5} max={0.5} step={0.01}
-            onChange={(value) => wb.setSpec({ brightness: value })} />
-          <Slider label="Contrast" value={wb.spec.contrast} min={-0.9} max={2} step={0.05}
-            onChange={(value) => wb.setSpec({ contrast: value })} />
+          <Slider label="Brightness" value={wb.spec.brightness} min={-30} max={30} step={1}
+            onChange={(value) => wb.setSpec({ brightness: value })}
+            display={`${wb.spec.brightness > 0 ? '+' : ''}${wb.spec.brightness.toFixed(0)} dB`} />
+          <Slider label="Contrast" value={wb.spec.contrast} min={0.25} max={4} step={0.05}
+            onChange={(value) => wb.setSpec({ contrast: value })}
+            display={`${wb.spec.contrast.toFixed(2)}×`} />
           <Field label="tave">
             <NumberField value={wb.settings.tave} onChange={(value) => wb.setSettings({ tave: value })} min={0.5} suffix="s" width={64} />
           </Field>
@@ -577,6 +583,26 @@ export function AiForensicsWorkspace({ wb }) {
           ) : <p className="wk-note">Run forensics on the active selection to measure F0, jitter, shimmer, HNR and F1–F3.</p>}
         </div>
         <div className="wk-panel">
+          <div className="wk-panel-head">
+            <span className="wk-panel-title">Acoustic diversity indices</span>
+            <button type="button" className="wk-tool" onClick={wb.runIndices} disabled={wb.indicesBusy}>
+              {wb.indicesBusy ? 'Computing…' : 'Run 60 s'}
+            </button>
+          </div>
+          {wb.indices ? (
+            <div className="wk-stats-grid">
+              <Stat label="ACI" value={wb.indices.aci?.toFixed(3)} />
+              <Stat label="ADI" value={wb.indices.adi?.toFixed(3)} />
+              <Stat label="AEI" value={wb.indices.aei?.toFixed(3)} />
+              <Stat label="BIO" value={wb.indices.bio?.toFixed(0)} />
+              <Stat label="NDSI" value={wb.indices.ndsi?.toFixed(3)} tone={wb.indices.ndsi > 0 ? 'ok' : 'warn'} />
+              <Stat label="Band" value={`${(wb.indices.band_hz?.[0] / 1000).toFixed(1)}–${(wb.indices.band_hz?.[1] / 1000).toFixed(1)}`} unit="kHz" />
+            </div>
+          ) : (
+            <p className="wk-note">ACI, ADI, AEI, BIO and NDSI from the Python backend (SciPy STFT).</p>
+          )}
+        </div>
+        <div className="wk-panel">
           <div className="wk-panel-head"><span className="wk-panel-title">AI Studio</span></div>
           <div className="wk-inspector-body">
             <Field label="Backbone">
@@ -611,7 +637,6 @@ export function AiForensicsWorkspace({ wb }) {
                   <Stat label="PR-AUC" value={wb.training.metrics.pr_auc != null ? wb.training.metrics.pr_auc.toFixed(3) : '—'} />
                   <Stat label="Accuracy" value={wb.training.metrics.accuracy != null ? wb.training.metrics.accuracy.toFixed(3) : '—'} />
                   <Stat label="Round" value={wb.training.round} />
-                  <Stat label="Backend" value={wb.training.metrics.backend || '—'} />
                   <Stat label="Backend" value={wb.training.metrics.backend || '—'} />
                 </div>
                 <ConfusionMatrix matrix={wb.training.metrics.confusion_matrix} labels={labels} palette={wb.palette} canvasRef={matrixRef} />

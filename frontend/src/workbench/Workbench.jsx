@@ -120,7 +120,7 @@ export default function Workbench() {
   const [view, setView] = useState({ startSec: 0, durationSec: 8, lowFreq: 0, highFreq: 48000 })
   const [spec, setSpecState] = useState({
     fftSize: 1024, window: 'hann', overlap: 75, cmap: 'grayscale',
-    brightness: 0, contrast: 0, floorDb: -110, ceilingDb: -20, calibration: 165,
+    brightness: 0, contrast: 1, floorDb: -110, ceilingDb: -20, calibration: 165,
   })
   const [settings, setSettingsState] = useState({
     thresholdSigma: 6, minIciMs: 2, tave: 5, dfreq: 200,
@@ -166,6 +166,9 @@ export default function Workbench() {
   const [video, setVideo] = useState({ url: null, tracks: [] })
   const [videoOffset, setVideoOffset] = useState(0)
   const [projectDialog, setProjectDialog] = useState(null)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [indices, setIndices] = useState(null)
+  const [indicesBusy, setIndicesBusy] = useState(false)
   const engineRef = useRef(null)
   const videoRef = useRef(null)
   const mainCanvasRef = useRef(null)
@@ -1019,6 +1022,13 @@ export default function Workbench() {
       } else if (event.key === 'e' && projectId && activeSelection >= 0) {
         const label = window.prompt('Relabel selection', selections[activeSelection]?.label || '')
         if (label) relabelSelection(activeSelection, label)
+      } else if (event.key === '?') {
+        event.preventDefault()
+        setHelpOpen(true)
+      } else if (event.key === 'z') {
+        zoomSelection()
+      } else if (event.key === 'f') {
+        zoomFull()
       } else if (event.key === 'ArrowRight') {
         setView((current) => ({ ...current, startSec: current.startSec + current.durationSec * 0.2 }))
       } else if (event.key === 'ArrowLeft') {
@@ -1029,7 +1039,7 @@ export default function Workbench() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [togglePlay, projectId, activeSelection, setSelectionStatus, selections, relabelSelection, removeSelection])
+  }, [togglePlay, projectId, activeSelection, setSelectionStatus, selections, relabelSelection, removeSelection, zoomSelection, zoomFull])
 
   const activePreset = PRESETS.find((item) => item.id === preset) || PRESETS[0]
 
@@ -1038,6 +1048,45 @@ export default function Workbench() {
     if (analysisKind === 'dolphin') return `/api/dolphin/jobs/${analysisJobId}/${kind}`
     return `/api/project-analyses/${analysisJobId}/${kind}`
   }, [analysisJobId, analysisKind])
+
+  const resetDisplay = useCallback(() => {
+    setSpec({ brightness: 0, contrast: 1, floorDb: -110, ceilingDb: -20 })
+    setView((current) => ({
+      ...current, lowFreq: 0, highFreq: audio ? audio.sampleRate / 2 : current.highFreq,
+    }))
+  }, [setSpec, audio])
+
+  const runIndices = useCallback(async () => {
+    setIndicesBusy(true)
+    try {
+      if (projectId) {
+        if (!activeFileId) throw new Error('Load a project file slice first')
+        const response = await fetch(`/api/projects/${projectId}/indices`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ file_id: activeFileId, start_sec: 0, duration_sec: 60 }),
+        })
+        const payload = await response.json()
+        if (!response.ok) throw new Error(payload.detail || 'Index job failed')
+        setIndices({ ...payload, mode: 'project' })
+      } else {
+        if (!samples) throw new Error('Load audio first')
+        const sr = audio.sampleRate
+        const start = Math.max(0, Math.floor(view.startSec * sr))
+        const clip = samples.slice(start, start + Math.min(sr * 60, samples.length - start))
+        const form = new FormData()
+        form.append('file', encodeWavMono(clip, sr), 'indices.wav')
+        const response = await fetch('/api/indices', { method: 'POST', body: form })
+        const payload = await response.json()
+        if (!response.ok) throw new Error(payload.detail || 'Index job failed')
+        setIndices({ ...payload, mode: 'quick' })
+      }
+    } catch (error) {
+      setStatus(`Acoustic indices failed: ${error.message}`)
+    } finally {
+      setIndicesBusy(false)
+    }
+  }, [projectId, activeFileId, samples, audio, view.startSec])
 
   const wb = {
     theme, palette, preset, setPreset,
@@ -1065,6 +1114,15 @@ export default function Workbench() {
     forensics, forensicsBusy, forensicsJobId, runForensics,
     analysis, analysisBusy, analysisError, analysisJobId, runDetectors,
     analysisExportUrl,
+    indices, indicesBusy, runIndices,
+    resetDisplay,
+    thesisBundleUrl: projectId
+      ? `/api/projects/${projectId}/export/bundle.zip`
+      : (analysisJobId
+        ? (analysisKind === 'dolphin'
+          ? `/api/dolphin/jobs/${analysisJobId}/bundle.zip`
+          : `/api/project-analyses/${analysisJobId}/bundle.zip`)
+        : null),
     projectExportUrl: (kind) => (projectId ? `/api/projects/${projectId}/export/${kind}` : null),
     moduleEnabled, setModuleEnabled,
     video, videoRef, videoOffset, setVideoOffset, attachVideo,
@@ -1122,6 +1180,9 @@ export default function Workbench() {
                       <button type="button" className="wk-menu-item" onClick={() => wb.exportActive('svg')}>
                         Export figure · SVG
                       </button>
+                      {wb.thesisBundleUrl && (
+                        <a className="wk-menu-item" href={wb.thesisBundleUrl}>Export Thesis Bundle (.zip)</a>
+                      )}
                     </>
                   )}
                   {menu === 'Project' && (
@@ -1138,6 +1199,7 @@ export default function Workbench() {
                           <a className="wk-menu-item" href={`/api/projects/${projectId}/export/raven`}>Export project Raven .txt</a>
                           <a className="wk-menu-item" href={`/api/projects/${projectId}/export/textgrid`}>Export project Praat .TextGrid</a>
                           <a className="wk-menu-item" href={`/api/projects/${projectId}/export/csv`}>Export project CSV</a>
+                          <a className="wk-menu-item" href={`/api/projects/${projectId}/export/bundle.zip`}>Export Thesis Bundle (.zip)</a>
                         </>
                       )}
                       {projects.length > 0 && <div className="wk-menu-sep" />}
@@ -1197,6 +1259,9 @@ export default function Workbench() {
                   )}
                   {menu === 'Help' && (
                     <>
+                      <button type="button" className="wk-menu-item" onClick={() => { setHelpOpen(true); setOpenMenu(null) }}>
+                        Keyboard shortcuts…
+                      </button>
                       <div className="wk-menu-note">Space play · A accept · R reject · E relabel</div>
                       <div className="wk-menu-note">Mouse wheel zooms, Shift+wheel zooms frequency.</div>
                       <div className="wk-menu-note">Shift-drag on the LTSA draws a viewport.</div>
@@ -1285,6 +1350,35 @@ export default function Workbench() {
         <span>{analysis ? 'detectors: Python' : 'detectors: idle'}</span>
         <span>{theme === 'light' ? 'Classic Scientific Light' : 'Dark Studio Pro'}</span>
       </footer>
+
+      {helpOpen && (
+        <div className="wk-modal-backdrop" onClick={() => setHelpOpen(false)}>
+          <div className="wk-modal wk-shortcuts" onClick={(event) => event.stopPropagation()}>
+            <div className="wk-panel-head">
+              <span className="wk-panel-title">Keyboard shortcuts</span>
+              <button type="button" className="wk-tool" onClick={() => setHelpOpen(false)}>Close</button>
+            </div>
+            <table className="wk-shortcut-table">
+              <tbody>
+                {[
+                  ['Space', 'Play / stop the current view or selection'],
+                  ['A', 'Accept the active APLOSE selection'],
+                  ['R', 'Reject the active APLOSE selection'],
+                  ['E', 'Relabel the active selection'],
+                  ['Z', 'Zoom to the active selection'],
+                  ['F', 'Zoom to the full file'],
+                  ['← / →', 'Pan back / forward by 20% of the view'],
+                  ['?', 'Open this shortcut list'],
+                  ['Wheel', 'Zoom time; Shift+wheel zooms frequency'],
+                  ['Shift+drag', 'Draw an LTSA viewport'],
+                ].map(([key, description]) => (
+                  <tr key={key}><td><kbd>{key}</kbd></td><td>{description}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {projectDialog && (
         <div className="wk-modal-backdrop" onClick={() => setProjectDialog(null)}>

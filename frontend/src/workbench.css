@@ -60,7 +60,7 @@
   align-items: center;
   gap: 10px;
   padding: 0 8px;
-  height: 28px;
+  height: 26px;
   background: var(--wk-top);
   border-bottom: 1px solid var(--wk-border);
   flex: 0 0 auto;
@@ -174,7 +174,8 @@
   display: flex;
   align-items: stretch;
   gap: 10px;
-  height: 30px;
+  height: 28px;
+  overflow: hidden;
   padding: 0 8px;
   background: var(--wk-panel);
   border-bottom: 1px solid var(--wk-border);
@@ -243,12 +244,24 @@
 .wk-toolbar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 3px 8px;
+  min-height: 28px;
+  overflow-x: auto;
+  overflow-y: hidden;
   background: var(--wk-panel-alt);
   border-bottom: 1px solid var(--wk-border);
   flex: 0 0 auto;
+  scrollbar-width: thin;
+}
+
+.wk-toolbar > * { flex: 0 0 auto; }
+.wk-toolbar .wk-grow { flex: 1 1 20px; }
+
+@media (max-width: 900px) {
+  .wk-toolbar { flex-wrap: wrap; }
+  .wk-toolbar .wk-status-line { flex-basis: 100%; max-width: none; }
 }
 
 .wk-grow { flex: 1 1 auto; }
@@ -429,6 +442,11 @@
   touch-action: none;
 }
 
+.wk-canvas.is-fill {
+  flex: 1 1 0;
+  min-height: 140px;
+}
+
 .wk-controls {
   display: flex;
   align-items: center;
@@ -587,7 +605,7 @@
 .wk-raven {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 310px;
-  grid-template-rows: minmax(0, 1fr) 205px;
+  grid-template-rows: minmax(0, 1fr) 190px;
   gap: 5px;
   height: 100%;
 }
@@ -599,8 +617,11 @@
   flex-direction: column;
   gap: 5px;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
 }
+
+.wk-raven-main > .wk-panel:first-child { flex: 0 0 auto; }
+.wk-raven-main > .wk-panel:last-child { flex: 1 1 auto; min-height: 0; }
 
 .wk-raven-main > .wk-panel,
 .wk-pamguard-main > .wk-panel,
@@ -880,6 +901,22 @@
 }
 
 .wk-modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+
+.wk-shortcuts { width: min(560px, 94vw); }
+.wk-shortcut-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.wk-shortcut-table td { padding: 5px 8px; border-bottom: 1px solid var(--wk-border-soft); }
+.wk-shortcut-table td:first-child { width: 110px; }
+.wk-shortcut-table kbd {
+  display: inline-block;
+  min-width: 24px;
+  padding: 1px 5px;
+  border: 1px solid var(--wk-border);
+  border-bottom-width: 2px;
+  background: var(--wk-panel-alt);
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  text-align: center;
+}
 
 .wk-statusbar {
   display: flex;

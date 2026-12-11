@@ -21,7 +21,7 @@ from .manifest import atomic_write_json, atomic_write_text, write_run_manifest
 from .pam_suite import parse_raven_selection_table
 
 
-DEFAULT_SNR_LEVELS = (20.0, 10.0, 5.0, 0.0, -5.0)
+DEFAULT_SNR_LEVELS = (20.0, 10.0, 5.0, 0.0, -5.0, -10.0)
 
 
 def interval_iou(left: tuple[float, float], right: tuple[float, float]) -> float:
@@ -282,7 +282,7 @@ def _add_click(signal: np.ndarray, sample_rate: int, center_sec: float, frequenc
     end = min(len(signal), center + half_length)
     indexes = np.arange(start, end)
     window = np.hanning(max(2, end - start)).astype(np.float32)
-    signal[start:end] += 0.8 * window * np.sin(
+    signal[start:end] += 1.6 * window * np.sin(
         2 * np.pi * frequency_hz * (indexes - center) / sample_rate
     ).astype(np.float32)
 
@@ -297,7 +297,7 @@ def _synthetic_scene(
     click_count = 0
     buzz_pulse_count = 0
 
-    click_times = [0.35, 0.95, 1.55]
+    click_times = [0.28, 0.72, 1.16, 1.60, 2.04, 2.48]
     for when in click_times:
         if when + 0.01 < duration_sec:
             _add_click(signal, sample_rate, when, 32_000.0)
@@ -305,7 +305,7 @@ def _synthetic_scene(
             click_count += 1
 
     buzz_start = min(1.9, max(0.5, duration_sec * 0.62))
-    for pulse_index in range(8):
+    for pulse_index in range(12):
         when = buzz_start + pulse_index * 0.006
         if when + 0.01 < duration_sec:
             _add_click(signal, sample_rate, when, 38_000.0)
@@ -327,13 +327,40 @@ def _synthetic_scene(
         whistle_count = 1
 
     rng = np.random.default_rng(seed)
-    signal_power = float(np.mean(signal**2))
-    noise_rms = np.sqrt(signal_power / (10 ** (snr_db / 10.0))) if signal_power else 0.0
-    noise = rng.normal(0.0, noise_rms, len(signal)).astype(np.float32)
+    # 1/f^2 ocean ambient noise plus sporadic broadband transients, i.e. the
+    # snapping-shrimp and flow-noise clutter that dominates real recordings.
+    white = rng.normal(0.0, 1.0, len(signal))
+    spectrum = np.fft.rfft(white)
+    frequencies = np.fft.rfftfreq(len(white), d=1.0 / sample_rate)
+    shaping = 1.0 / np.maximum(frequencies, 20.0)
+    ambient = np.fft.irfft(spectrum * shaping, n=len(white))
+    ambient = ambient / (np.sqrt(np.mean(ambient**2)) + 1e-12)
+    clutter = np.zeros_like(ambient)
+    for burst_index, when in enumerate((0.12, 0.58, 1.34, 1.82, 2.26, 2.66)):
+        start = int(round(when * sample_rate))
+        length = int(round(0.002 * sample_rate))
+        if start >= len(clutter) - length:
+            continue
+        local = np.arange(length) / float(sample_rate)
+        decay = np.exp(-local / 0.0003)
+        carrier = np.sin(2 * np.pi * (18_000.0 + 2_000.0 * burst_index) * local)
+        clutter[start : start + length] += (2.2 * decay * carrier).astype(np.float32)
+    unit_noise = ambient + clutter
+
+    band_low, band_high = 2_000.0, min(48_000.0, sample_rate * 0.45)
+    clean_spectrum = np.fft.rfft(signal)
+    clean_band = (frequencies >= band_low) & (frequencies < band_high)
+    noise_spectrum = np.fft.rfft(unit_noise)
+    signal_band_power = float(np.sum(np.abs(clean_spectrum[clean_band]) ** 2))
+    noise_band_power = float(np.sum(np.abs(noise_spectrum[clean_band]) ** 2)) + 1e-18
+    target_noise_band_power = signal_band_power / (10 ** (snr_db / 10.0))
+    scale = np.sqrt(target_noise_band_power / noise_band_power)
+    noise = (unit_noise * scale).astype(np.float32)
     noise_power = float(np.mean(noise**2))
+    noise_rms = float(np.sqrt(noise_power))
     measured_snr_db = (
-        float(10.0 * np.log10(signal_power / noise_power))
-        if signal_power > 0 and noise_power > 0
+        float(10.0 * np.log10(signal_band_power / (noise_band_power * scale**2)))
+        if signal_band_power > 0 and noise_power > 0
         else None
     )
     return signal + noise, truth, {
@@ -341,6 +368,7 @@ def _synthetic_scene(
         "buzz_pulses": buzz_pulse_count,
         "whistles": whistle_count,
         "noise_rms": float(noise_rms),
+        "snr_band_hz": [band_low, band_high],
         "measured_snr_db": round(measured_snr_db, 3) if measured_snr_db is not None else None,
     }
 
@@ -401,9 +429,10 @@ def _write_benchmark_reports(result: dict[str, Any], output_dir: str) -> dict[st
     ]
     if result["mode"] == "synthetic_snr":
         markdown.append(
-            "Synthetic scenes place strong, well-separated clicks in deterministic noise; "
-            "these scores are an upper bound for detector behaviour, not field performance. "
-            "Use `biosuite benchmark --mode real` with Raven Pro ground truth for thesis claims."
+            "Synthetic scenes mix dolphin clicks, a buzz and a whistle with 1/f^2 ocean "
+            "ambient noise and sporadic broadband transients. SNR is measured in-band "
+            "(2 kHz to 0.45 fs), so low-SNR rows model snapping shrimp and flow noise. "
+            "Use `biosuite benchmark --mode real` with Raven Pro ground truth for field claims."
         )
         markdown.append("")
     markdown += [
@@ -433,6 +462,8 @@ def _write_benchmark_reports(result: dict[str, Any], output_dir: str) -> dict[st
     atomic_write_json(json_path, result)
     atomic_write_text(markdown_path, "\n".join(markdown) + "\n")
     atomic_write_text(latex_path, "\n".join(latex) + "\n")
+    if result["mode"] == "synthetic_snr":
+        _plot_snr_degradation(result, output_dir)
     for output_path in (json_path, markdown_path, latex_path):
         write_run_manifest(
             output_path,
@@ -440,6 +471,37 @@ def _write_benchmark_reports(result: dict[str, Any], output_dir: str) -> dict[st
             extra={"benchmark_mode": result["mode"], "detector": result["detector"]},
         )
     return {**result, "outputs": {"json": json_path, "markdown": markdown_path, "latex": latex_path}}
+
+
+def _plot_snr_degradation(result: dict[str, Any], output_dir: str) -> None:
+    """Write a 300-DPI thesis figure of precision/recall/F1 vs in-band SNR."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:  # pragma: no cover - matplotlib is an optional plotting extra
+        return
+    rows = result.get("rows") or []
+    if not rows:
+        return
+    snr = [float(row["snr_db"]) for row in rows]
+    precision = [float(row["metrics"]["precision"]) for row in rows]
+    recall = [float(row["metrics"]["recall"]) for row in rows]
+    f1 = [float(row["metrics"]["f1"]) for row in rows]
+    figure, axis = plt.subplots(figsize=(6.4, 4.0), dpi=300)
+    axis.plot(snr, precision, marker="o", linewidth=1.4, label="Precision")
+    axis.plot(snr, recall, marker="s", linewidth=1.4, label="Recall")
+    axis.plot(snr, f1, marker="^", linewidth=1.4, label="F1")
+    axis.set_xlabel("In-band SNR (dB)")
+    axis.set_ylabel("Score")
+    axis.set_ylim(0.0, 1.05)
+    axis.set_xlim(min(snr), max(snr))
+    axis.grid(True, linewidth=0.4, alpha=0.5)
+    axis.legend(frameon=False, fontsize=8)
+    axis.set_title("TKEO click detector: SNR degradation (synthetic)", fontsize=9)
+    figure.tight_layout()
+    figure.savefig(os.path.join(output_dir, "snr_degradation.png"), dpi=300)
+    plt.close(figure)
 
 
 def main(argv: Sequence[str] | None = None) -> None:
