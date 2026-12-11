@@ -1,6 +1,6 @@
 [project]
 name = "bioacoustics-suite"
-version = "3.0.0"
+version = "1.2.0"
 description = "Marine and ultrasonic passive acoustic monitoring workbench."
 readme = "README.md"
 requires-python = ">=3.11"

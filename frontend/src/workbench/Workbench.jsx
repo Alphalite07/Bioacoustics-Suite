@@ -1146,7 +1146,7 @@ export default function Workbench() {
         <div className="wk-brand">
           <span className="wk-brand-mark">BS</span>
           <span className="wk-brand-name">Bioacoustics Suite</span>
-          <span className="wk-brand-version wk-mono">v3.0</span>
+          <span className="wk-brand-version wk-mono">v1.2</span>
         </div>
         <nav className="wk-menus">
           {MENUS.map((menu) => (

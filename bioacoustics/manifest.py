@@ -14,7 +14,7 @@ from typing import Any, Optional
 import soundfile as sf
 
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "1.2.0"
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 

@@ -6,6 +6,7 @@
 
 **Marine & Ultrasonic Passive Acoustic Monitoring (PAM) for 96–500 kHz hydrophone recordings, with native-rate analysis, multi-file deployment workspaces, and reproducible research outputs.** Terrestrial/Avian presets and optional multimodal audio–video sync are available alongside the core workflow.
 
+[![Version](https://img.shields.io/badge/Version-v1.2-6D28D9?style=flat-square)](CITATION.cff)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI_%2B_WebSocket-009688?style=flat-square&logo=fastapi&logoColor=white)](bioacoustics/api.py)
 [![React](https://img.shields.io/badge/Frontend-React_%2B_Vite_%2B_Plotly-20232A?style=flat-square&logo=react&logoColor=61DAFB)](frontend/)
@@ -329,4 +330,4 @@ Bioacoustics-Suite/
 
 ## License & Citation
 
-Released under the [MIT License](LICENSE). See [CITATION.cff](CITATION.cff) if using this software in academic publications.
+Released under the [MIT License](LICENSE). See [CITATION.cff](CITATION.cff) if using this software in academic publications. Current release: **v1.2** (semver `1.2.0`).

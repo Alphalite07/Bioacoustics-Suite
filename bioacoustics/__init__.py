@@ -1,5 +1,7 @@
 """Multi-Taxa Bioacoustics Suite core package (Birds, Marine Mammals, Wildlife)."""
 
+__version__ = "1.2.0"
+
 from .config import (
     ACOUSTIC_MODEL_PATH,
     BEHAVIOR_CLASSES,

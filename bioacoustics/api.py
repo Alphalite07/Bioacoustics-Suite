@@ -410,7 +410,7 @@ state = AppState()
 
 app = FastAPI(
     title="Bioacoustics Suite API",
-    version="3.0.0",
+    version="1.2.0",
     description="User-trainable multi-taxa bioacoustic classification, Praat physics forensics, WebSocket radar, and wildlife tracking for birds, marine mammals, and terrestrial species.",
 )
 
