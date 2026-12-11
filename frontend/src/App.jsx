@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
   BookOpen,
@@ -7,7 +7,6 @@ import {
   FolderKanban,
   GitBranch,
   Home,
-  Layers,
   Loader2,
   Menu,
   Moon,
@@ -28,14 +27,13 @@ import AnalyzerTab from './tabs/AnalyzerTab'
 import DolphinTab from './tabs/DolphinTab'
 import ForensicsTab from './tabs/ForensicsTab'
 import BatchTab from './tabs/BatchTab'
-import LtsaTab from './tabs/LtsaTab'
 import RadarTab from './tabs/RadarTab'
 import ProjectBar from './components/ProjectBar'
+import TritonWorkstation from './components/TritonWorkstation'
 
 const AploseTab = lazy(() => import('./tabs/AploseTab'))
 const SentinelTab = lazy(() => import('./tabs/SentinelTab'))
 const LabTab = lazy(() => import('./tabs/LabTab'))
-const DeploymentLtsa = lazy(() => import('./components/DeploymentLtsa'))
 
 const NAV_GROUPS = [
   {
@@ -75,6 +73,8 @@ const NAV_GROUPS = [
 export default function App() {
   const [activeTab, setActiveTab] = useState('overview')
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [openAppMenu, setOpenAppMenu] = useState(null)
+  const topAudioInputRef = useRef(null)
   const [darkMode, setDarkMode] = useState(() => {
     try {
       const saved = localStorage.getItem('bioacoustics_theme')
@@ -259,12 +259,64 @@ export default function App() {
   const selectTab = (id) => {
     setActiveTab(id)
     setMobileNavOpen(false)
+    setOpenAppMenu(null)
+  }
+
+  const appMenuItems = {
+    File: [
+      ['Open Audio / Deployment', () => topAudioInputRef.current?.click()],
+      ['Project Workspace', () => { setWorkspaceMode('deployment'); selectTab('ltsa') }],
+    ],
+    Tools: [
+      ['Make LTSA / Audio tools', () => selectTab('ltsa')],
+      ['Benchmark Runner', () => selectTab('batch')],
+      ['Praat Pipeline', () => selectTab('forensics')],
+    ],
+    Parameters: [
+      ['Triton analysis controls', () => selectTab('ltsa')],
+      ['Pipeline parameter presets', () => selectTab('pipeline')],
+    ],
+    Remoras: [
+      ['Logger & Soundscape Metrics', () => selectTab('ltsa')],
+      ['Active Learning / AI Lab', () => selectTab('lab')],
+      ['APLOSE Review', () => selectTab('aplose')],
+      ['Sentinel Multimodal Sync', () => selectTab('sentinel')],
+    ],
+    Help: [
+      ['Keyboard shortcuts & quick guide', () => selectTab('tutorial')],
+      ['About Bioacoustics Suite', () => selectTab('overview')],
+    ],
   }
 
   return (
     <div className="min-h-screen bg-[#F6F6F4] text-zinc-900 flex flex-col">
       {/* Sticky Top Context Bar */}
       <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white">
+        <nav aria-label="Application menu" className="relative flex items-center gap-1 border-b border-zinc-100 px-4 py-1 text-[11px] font-medium text-zinc-600">
+          {Object.keys(appMenuItems).map((menu) => (
+            <div className="relative" key={menu}>
+              <button key={menu} type="button" aria-expanded={openAppMenu === menu}
+                onClick={() => setOpenAppMenu((current) => current === menu ? null : menu)}
+                className="rounded px-2 py-1 hover:bg-zinc-100 hover:text-zinc-900">
+                {menu}
+              </button>
+              {openAppMenu === menu && <div className="absolute left-0 top-full z-50 mt-1 min-w-48 rounded border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
+                {appMenuItems[menu].map(([label, action]) => (
+                  <button type="button" key={label} onClick={action}
+                    className="block w-full rounded px-2.5 py-2 text-left text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800">{label}</button>
+                ))}
+              </div>}
+            </div>
+          ))}
+          <input ref={topAudioInputRef} type="file" accept=".wav,.flac,.ogg,.xwav" className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              if (file) handleGlobalUpload(file, false)
+              event.target.value = ''
+              setOpenAppMenu(null)
+            }} />
+          <span className="ml-auto hidden font-mono text-zinc-400 sm:inline">LTSA · Spectrogram · Spectra · Timeseries</span>
+        </nav>
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
           <div className="flex items-center gap-3">
             <button
@@ -491,24 +543,19 @@ export default function App() {
               />
             )}
             {activeTab === 'ltsa' && (
-              workspaceMode === 'deployment' ? (
-                <DeploymentLtsa
-                  projectId={activeProjectId}
-                  projectRevision={projectRevision}
-                  cmap={cmap}
-                  onSendToDolphin={sendSliceToDolphin}
-                  onSendToAplose={sendToAplose}
-                />
-              ) : (
-                <LtsaTab
-                  cmap={cmap}
-                  sharedFile={sharedAudioFile}
-                  cachedData={audioSessionCache?.ltsa || null}
-                  onCacheUpdate={(val) => updateTabCache('ltsa', val)}
-                  onSendToDolphin={sendSliceToDolphin}
-                  onSendToAplose={sendToAplose}
-                />
-              )
+              <TritonWorkstation
+                cmap={cmap}
+                sharedFile={sharedAudioFile}
+                cachedData={audioSessionCache?.ltsa || null}
+                onCacheUpdate={(val) => updateTabCache('ltsa', val)}
+                onSendToDolphin={sendSliceToDolphin}
+                onSendToAplose={sendToAplose}
+                onNavigate={selectTab}
+                onFileChange={(file) => handleGlobalUpload(file, false)}
+                workspaceMode={workspaceMode}
+                projectId={activeProjectId}
+                projectRevision={projectRevision}
+              />
             )}
             {activeTab === 'aplose' && (
               <AploseTab

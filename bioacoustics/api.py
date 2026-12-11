@@ -11,15 +11,19 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 import uuid
 import zipfile
+import wave
+from pathlib import Path
 from typing import Any, Optional
 
 import librosa
 import numpy as np
 import pandas as pd
 import soundfile as sf
+from scipy import signal
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
@@ -103,6 +107,17 @@ from .triton_ltsa import (
     ltsa_npz_bytes,
     zoom_ltsa_window,
 )
+from .triton_features import (
+    audio_to_flac,
+    decimate_file,
+    flac_to_audio,
+    interpolate_transfer_function,
+    read_xwav,
+    sequence_deployment,
+)
+from .remoras.detectors import detect_impulses
+from .remoras.logger import export_raven_table, export_tethys
+from .remoras.soundscape import compute_decidecade_bands
 from .universal_ml import (
     RAW_PHOTOS_DIR,
     TABULAR_DATA_DIR,
@@ -2361,6 +2376,9 @@ class LoggerEventCreate(BaseModel):
     call_type: str = ""
     notes: str = ""
     deployment: str = "default_deployment"
+    min_hz: Optional[float] = None
+    max_hz: Optional[float] = None
+    received_level_db: Optional[float] = None
 
 
 @app.post("/api/ltsa/logger")
@@ -2373,6 +2391,9 @@ def create_triton_logger_event(req: LoggerEventCreate) -> dict[str, Any]:
         call_type=req.call_type,
         notes=req.notes,
         deployment=req.deployment,
+        min_hz=req.min_hz,
+        max_hz=req.max_hz,
+        received_level_db=req.received_level_db,
     )
     return {"event": entry}
 
@@ -2384,6 +2405,202 @@ def remove_triton_logger_event(event_id: str) -> dict[str, Any]:
     return {"deleted": True, "id": event_id}
 
 
+@app.post("/api/triton/deployment/sequence")
+def sequence_triton_deployment(
+    folder_path: str = Query(...),
+    pattern: Optional[str] = Query(None),
+    gap_pad: bool = Query(True),
+) -> dict[str, Any]:
+    if "\x00" in folder_path or ".." in Path(folder_path).parts:
+        raise HTTPException(status_code=400, detail="Invalid deployment directory path.")
+    root = Path(folder_path).expanduser()
+    if any(parent.is_symlink() for parent in (root, *root.parents)) or not root.is_dir():
+        raise HTTPException(status_code=404, detail="Deployment directory not found.")
+    paths = [
+        str(path)
+        for path in root.iterdir()
+        if not path.is_symlink() and path.is_file()
+        and path.suffix.lower() in (".wav", ".flac", ".xwav")
+    ]
+    if not paths:
+        raise HTTPException(status_code=404, detail="No WAV, FLAC, or XWAV files found in the deployment folder.")
+    try:
+        files = sequence_deployment(paths, pattern=pattern, gap_pad=gap_pad)
+        if not files:
+            raise HTTPException(status_code=404, detail="No deployment filenames matched the timestamp pattern.")
+        return {"files": files}
+    except re.error as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid timestamp regex: {exc}") from exc
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Could not sequence deployment audio: {exc}")
+
+
+@app.post("/api/triton/transfer-function/interpolate")
+async def interpolate_triton_transfer_function(
+    file: UploadFile = File(...),
+    frequencies_hz: str = Form(...),
+) -> dict[str, Any]:
+    if Path(file.filename or "").suffix.lower() != ".tf":
+        raise HTTPException(status_code=400, detail="Upload a .tf transfer-function file.")
+    try:
+        frequencies = json.loads(frequencies_hz)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="frequencies_hz must be a JSON array.") from exc
+    if (not isinstance(frequencies, list) or not frequencies or len(frequencies) > 10000
+            or any(not isinstance(value, (int, float)) or not np.isfinite(value) or value < 0
+                   for value in frequencies)):
+        raise HTTPException(status_code=400, detail="frequencies_hz must contain finite non-negative values.")
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="tf_interp_", dir=JOBS_ROOT) as temp_dir:
+        tf_path = os.path.join(temp_dir, "calibration.tf")
+        await _save_upload_to_path(file, tf_path)
+        try:
+            values = interpolate_transfer_function(tf_path, frequencies)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"frequencies_hz": frequencies, "sensitivity_db": values.tolist()}
+
+
+@app.post("/api/triton/detect-clicks")
+async def detect_triton_clicks(file: UploadFile = File(...), low_hz: float = Form(5000),
+                               high_hz: Optional[float] = Form(None),
+                               threshold_sigma: float = Form(6.0)) -> dict[str, Any]:
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="click_detect_", dir=JOBS_ROOT) as temp_dir:
+        path = os.path.join(temp_dir, "uploaded_audio")
+        await _save_upload_to_path(file, path)
+        try:
+            y, sr = sf.read(path, always_2d=True, dtype="float32")
+            mono = np.mean(y, axis=1)
+            result = detect_impulses(mono, sr, low_hz=low_hz, high_hz=high_hz,
+                                     threshold_sigma=threshold_sigma)
+        except (OSError, RuntimeError, ValueError, sf.LibsndfileError) as exc:
+            raise HTTPException(status_code=400, detail=f"Could not detect clicks: {exc}") from exc
+    result["sample_rate"] = sr
+    return result
+
+
+@app.post("/api/triton/xwav/header")
+async def read_triton_xwav(file: UploadFile = File(...)) -> dict[str, Any]:
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".wav", ".xwav"}:
+        raise HTTPException(status_code=400, detail="Upload a .wav or .xwav file.")
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="xwav_header_", dir=JOBS_ROOT) as temp_dir:
+        path = os.path.join(temp_dir, f"recording{suffix}")
+        await _save_upload_to_path(file, path)
+        try:
+            result = read_xwav(path, read_data=False)
+        except wave.Error as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid WAVE/XWAV file: {exc}") from exc
+    return {"sample_rate": result["sample_rate"], "channels": result["channels"],
+            "frames": result["frames"], "sample_width": result["sample_width"],
+            "header": result["header"]}
+
+
+@app.post("/api/triton/audio2flac")
+async def convert_triton_audio_to_flac(file: UploadFile = File(...)) -> Response:
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="audio2flac_", dir=JOBS_ROOT) as temp_dir:
+        source = os.path.join(temp_dir, "uploaded_audio")
+        await _save_upload_to_path(file, source)
+        try:
+            output = audio_to_flac(source, os.path.join(temp_dir, "converted.flac"))
+        except (OSError, RuntimeError, ValueError, sf.LibsndfileError) as exc:
+            raise HTTPException(status_code=400, detail=f"Audio-to-FLAC conversion failed: {exc}") from exc
+        with open(output, "rb") as converted:
+            content = converted.read()
+    return Response(content=content, media_type="audio/flac",
+                    headers={"Content-Disposition": 'attachment; filename="converted.flac"'})
+
+
+@app.post("/api/triton/flac2audio")
+async def convert_triton_flac_to_audio(file: UploadFile = File(...)) -> Response:
+    if Path(file.filename or "").suffix.lower() != ".flac":
+        raise HTTPException(status_code=400, detail="Upload a .flac file.")
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="flac2audio_", dir=JOBS_ROOT) as temp_dir:
+        source = os.path.join(temp_dir, "uploaded.flac")
+        await _save_upload_to_path(file, source)
+        try:
+            output = flac_to_audio(source, os.path.join(temp_dir, "converted.wav"))
+        except (OSError, RuntimeError, ValueError, sf.LibsndfileError) as exc:
+            raise HTTPException(status_code=400, detail=f"FLAC-to-audio conversion failed: {exc}") from exc
+        with open(output, "rb") as converted:
+            content = converted.read()
+    return Response(content=content, media_type="audio/wav",
+                    headers={"Content-Disposition": 'attachment; filename="converted.wav"'})
+
+
+@app.post("/api/triton/decimate")
+async def decimate_triton_audio(file: UploadFile = File(...),
+                                target_sr: int = Form(...)) -> Response:
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="decimate_", dir=JOBS_ROOT) as temp_dir:
+        path = os.path.join(temp_dir, "uploaded_audio")
+        await _save_upload_to_path(file, path)
+        try:
+            output = decimate_file(path, target_sr, os.path.join(temp_dir, "decimated.wav"))
+        except (OSError, RuntimeError, ValueError, sf.LibsndfileError) as exc:
+            raise HTTPException(status_code=400, detail=f"Decimation failed: {exc}") from exc
+        with open(output, "rb") as source:
+            content = source.read()
+    return Response(content=content, media_type="audio/wav",
+                    headers={"Content-Disposition": f'attachment; filename="{os.path.basename(output)}"'})
+
+
+@app.post("/api/remoras/soundscape")
+async def compute_remora_soundscape(file: UploadFile = File(...),
+                                    tf_file: Optional[UploadFile] = File(None)) -> dict[str, Any]:
+    os.makedirs(JOBS_ROOT, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="soundscape_", dir=JOBS_ROOT) as temp_dir:
+        path = os.path.join(temp_dir, "uploaded_audio")
+        await _save_upload_to_path(file, path)
+        try:
+            y, sr = sf.read(path, always_2d=True, dtype="float32")
+        except (OSError, RuntimeError, sf.LibsndfileError) as exc:
+            raise HTTPException(status_code=400, detail=f"Could not read uploaded audio: {exc}") from exc
+        if len(y) < 2 or sr <= 0 or not np.all(np.isfinite(y)):
+            raise HTTPException(status_code=400, detail="Audio must contain finite samples.")
+        mono = np.mean(y, axis=1)
+        nperseg = min(8192, len(mono))
+        freqs, psd = signal.welch(
+            mono,
+            fs=sr,
+            window="hann",
+            nperseg=nperseg,
+            noverlap=nperseg // 2,
+            detrend="constant",
+            scaling="density",
+            return_onesided=True,
+        )
+        psd_db = 10.0 * np.log10(np.maximum(psd, 1e-20))
+        calibrated = False
+        if tf_file is not None:
+            if Path(tf_file.filename or "").suffix.lower() != ".tf":
+                raise HTTPException(status_code=400, detail="Upload a .tf transfer-function file.")
+            tf_path = os.path.join(temp_dir, "calibration.tf")
+            await _save_upload_to_path(tf_file, tf_path)
+            try:
+                psd_db = psd_db - interpolate_transfer_function(tf_path, freqs)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            calibrated = True
+        return compute_decidecade_bands(psd_db, freqs, calibrated=calibrated)
+
+
+@app.get("/api/remoras")
+def list_available_remoras() -> dict[str, Any]:
+    return {"remoras": [
+        {"id": "logger", "name": "Logger", "enabled": True},
+        {"id": "soundscape", "name": "Soundscape Metrics", "enabled": True},
+        {"id": "detectors", "name": "Click & Echo-Sounder Detector", "enabled": True},
+        {"id": "ai_lab", "name": "Active Learning / AI Lab", "enabled": True},
+        {"id": "aplose", "name": "APLOSE Review", "enabled": True},
+        {"id": "sentinel", "name": "Sentinel Multimodal Sync", "enabled": True},
+    ]}
+
+
 @app.get("/api/ltsa/logger/export")
 def download_triton_logger_csv() -> Response:
     csv_text = export_logger_csv(load_logger_events())
@@ -2392,6 +2609,20 @@ def download_triton_logger_csv() -> Response:
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="triton_logger_remora.csv"'},
     )
+
+
+@app.get("/api/ltsa/logger/export/raven")
+def download_triton_logger_raven() -> Response:
+    table = export_raven_table(load_logger_events())
+    return Response(content=table, media_type="text/tab-separated-values",
+                    headers={"Content-Disposition": 'attachment; filename="triton_logger_raven.txt"'})
+
+
+@app.get("/api/ltsa/logger/export/tethys")
+def download_triton_logger_tethys() -> Response:
+    xml = export_tethys(load_logger_events())
+    return Response(content=xml, media_type="application/xml",
+                    headers={"Content-Disposition": 'attachment; filename="triton_logger_tethys.xml"'})
 
 
 @app.get("/api/demo/wav")
@@ -2444,8 +2675,7 @@ def download_ltsa_slice_wav(job_id: str, req: LtsaZoomRequest) -> Response:
             file_map=job["file_map"],
             start_sec=req.start_sec,
             end_sec=req.end_sec,
-            n_fft=req.n_fft,
-            max_freq_hz=req.max_freq_hz,
+            **_zoom_parameters(req),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2466,6 +2696,31 @@ class LtsaZoomRequest(BaseModel):
     end_sec: float
     n_fft: int = 2048
     max_freq_hz: Optional[float] = None
+    min_freq_hz: Optional[float] = None
+    hop_ratio: float = 0.25
+    window: str = "hann"
+    filter_low_hz: Optional[float] = None
+    filter_high_hz: Optional[float] = None
+    subtract_spectral_mean: bool = False
+
+
+def _zoom_parameters(req: LtsaZoomRequest) -> dict[str, Any]:
+    if not 0 < req.hop_ratio <= 1:
+        raise HTTPException(status_code=400, detail="hop_ratio must be in (0, 1].")
+    if req.n_fft < 64 or req.n_fft > 65536:
+        raise HTTPException(status_code=400, detail="n_fft must be between 64 and 65536.")
+    if req.window not in {"hann", "hamming", "blackman", "rect"}:
+        raise HTTPException(status_code=400, detail="Unsupported FFT window.")
+    return {
+        "n_fft": req.n_fft,
+        "hop_ratio": req.hop_ratio,
+        "max_freq_hz": req.max_freq_hz,
+        "min_freq_hz": req.min_freq_hz,
+        "window": req.window,
+        "filter_low_hz": req.filter_low_hz,
+        "filter_high_hz": req.filter_high_hz,
+        "subtract_spectral_mean": req.subtract_spectral_mean,
+    }
 
 
 @app.post("/api/ltsa/jobs/{job_id}/zoom")
@@ -2478,8 +2733,7 @@ def zoom_ltsa_job(job_id: str, req: LtsaZoomRequest) -> dict[str, Any]:
             file_map=job["file_map"],
             start_sec=req.start_sec,
             end_sec=req.end_sec,
-            n_fft=req.n_fft,
-            max_freq_hz=req.max_freq_hz,
+            **_zoom_parameters(req),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -3696,16 +3950,31 @@ async def radar_websocket(ws: WebSocket) -> None:
         return
 
 
-if os.path.isdir(FRONTEND_DIST):
-    assets_dir = os.path.join(FRONTEND_DIST, "assets")
-    if os.path.isdir(assets_dir):
-        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+assets_dir = os.path.join(FRONTEND_DIST, "assets")
+index_path = os.path.join(FRONTEND_DIST, "index.html")
+frontend_ready = os.path.isfile(index_path) and os.path.isdir(assets_dir)
 
-    @app.get("/{full_path:path}")
-    def serve_spa(full_path: str) -> FileResponse:
-        if full_path.startswith(("api/", "ws/")):
-            raise HTTPException(status_code=404, detail="Endpoint not found.")
+if frontend_ready:
+    app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_spa(full_path: str) -> Response:
+    if full_path.startswith(("api/", "ws/")):
+        raise HTTPException(status_code=404, detail="Endpoint not found.")
+    if frontend_ready:
         candidate = os.path.join(FRONTEND_DIST, full_path)
         if full_path and os.path.isfile(candidate):
             return FileResponse(candidate)
-        return FileResponse(os.path.join(FRONTEND_DIST, "index.html"))
+        return FileResponse(index_path)
+    build_command = "npm --prefix frontend ci && npm --prefix frontend run build"
+    return Response(
+        content=f"""<!doctype html><html><body style="font-family:system-ui;padding:2rem">
+<h1>Bioacoustics Suite</h1>
+<p>The frontend build is missing.</p>
+<pre>{build_command}</pre>
+</body></html>""",
+        media_type="text/html",
+        status_code=200,
+        headers={"X-Bioacoustics-Build-Required": build_command},
+    )

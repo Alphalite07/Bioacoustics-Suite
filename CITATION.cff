@@ -15,3 +15,10 @@ keywords:
   - praat
   - deep-learning
   - reproducibility
+references:
+  - type: software
+    title: "Triton"
+    authors:
+      - name: "Marine Bioacoustics Research Collaborative"
+    repository-code: "https://github.com/MarineBioAcousticsRC/Triton"
+    notes: "Scientific LTSA and Remora design inspiration."

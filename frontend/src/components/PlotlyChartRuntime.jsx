@@ -14,6 +14,7 @@ export default function PlotlyChartRuntime({
   className = 'w-full h-80',
   onSelected = null,
   onClick = null,
+  onHover = null,
 }) {
   const containerRef = useRef(null)
   const [isDark, setIsDark] = useState(() =>
@@ -77,12 +78,16 @@ export default function PlotlyChartRuntime({
     if (typeof el.removeAllListeners === 'function') {
       el.removeAllListeners('plotly_selected')
       el.removeAllListeners('plotly_click')
+      el.removeAllListeners('plotly_hover')
     }
     if (onSelected && typeof el.on === 'function') {
       el.on('plotly_selected', onSelected)
     }
     if (onClick && typeof el.on === 'function') {
       el.on('plotly_click', onClick)
+    }
+    if (onHover && typeof el.on === 'function') {
+      el.on('plotly_hover', onHover)
     }
 
     const onResize = () => Plotly.Plots.resize(el)
@@ -92,10 +97,11 @@ export default function PlotlyChartRuntime({
       if (typeof el.removeAllListeners === 'function') {
         el.removeAllListeners('plotly_selected')
         el.removeAllListeners('plotly_click')
+        el.removeAllListeners('plotly_hover')
       }
       Plotly.purge(el)
     }
-  }, [data, layout, config, onSelected, onClick, isDark])
+  }, [data, layout, config, onSelected, onClick, onHover, isDark])
 
   return <div ref={containerRef} className={className} />
 }

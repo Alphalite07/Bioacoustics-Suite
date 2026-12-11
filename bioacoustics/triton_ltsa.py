@@ -16,6 +16,7 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import welch
 from .manifest import sha256_file, write_run_manifest
+from .triton_features import apply_bandpass
 
 LOGGER_PATH = os.path.join("annotations", "triton_logger.json")
 
@@ -265,6 +266,11 @@ def zoom_ltsa_window(
     n_fft: int = 2048,
     hop_ratio: float = 0.25,
     max_freq_hz: Optional[float] = None,
+    min_freq_hz: Optional[float] = None,
+    window: str = "hann",
+    filter_low_hz: Optional[float] = None,
+    filter_high_hz: Optional[float] = None,
+    subtract_spectral_mean: bool = False,
 ) -> dict[str, Any]:
     """
     Triton Zoom-to-Raw drilldown: slice [start_sec, end_sec] directly from underlying
@@ -300,17 +306,30 @@ def zoom_ltsa_window(
         raise ValueError("Requested zoom window contains no audio samples.")
 
     y = np.concatenate(segments)
+    if filter_low_hz is not None or filter_high_hz is not None:
+        try:
+            y = apply_bandpass(y, out_sr, filter_low_hz, filter_high_hz)
+        except ValueError as exc:
+            raise ValueError(f"Invalid display bandpass: {exc}") from exc
     eff_nfft = min(n_fft, max(256, len(y)))
     if len(y) < eff_nfft:
         y = np.pad(y, (0, eff_nfft - len(y)))
     hop = max(64, int(eff_nfft * hop_ratio))
-    D = np.abs(librosa.stft(y, n_fft=eff_nfft, hop_length=hop, window="hann"))
+    if window not in {"hann", "hamming", "blackman", "rect"}:
+        raise ValueError("Window must be hann, hamming, blackman, or rect.")
+    D = np.abs(librosa.stft(y, n_fft=eff_nfft, hop_length=hop, window=window))
     D_db = librosa.amplitude_to_db(D, ref=np.max)
+    if subtract_spectral_mean:
+        D_db = D_db - np.mean(D_db, axis=1, keepdims=True)
     freqs = librosa.fft_frequencies(sr=out_sr, n_fft=eff_nfft)
     times = librosa.frames_to_time(np.arange(D.shape[1]), sr=out_sr, hop_length=hop) + start_sec
 
-    if max_freq_hz:
-        fmask = freqs <= min(float(max_freq_hz), out_sr / 2.0)
+    if max_freq_hz is not None or min_freq_hz is not None:
+        fmask = np.ones_like(freqs, dtype=bool)
+        if max_freq_hz is not None:
+            fmask &= freqs <= min(float(max_freq_hz), out_sr / 2.0)
+        if min_freq_hz is not None:
+            fmask &= freqs >= max(0.0, float(min_freq_hz))
         if np.any(fmask):
             freqs = freqs[fmask]
             D_db = D_db[fmask, :]
@@ -327,6 +346,17 @@ def zoom_ltsa_window(
     exp_buf = io.BytesIO()
     sf.write(exp_buf, y, exp_sr, format="WAV")
     exp_b64 = "data:audio/wav;base64," + base64.b64encode(exp_buf.getvalue()).decode("ascii")
+    spec_nperseg = min(eff_nfft, len(y))
+    spec_freqs, spec_psd = welch(
+        y,
+        fs=out_sr,
+        window=window if window != "rect" else "boxcar",
+        nperseg=spec_nperseg,
+        noverlap=min(spec_nperseg - 1, max(0, spec_nperseg - hop)),
+        scaling="density",
+    )
+    spec_step = max(1, len(spec_freqs) // 500)
+    time_step = max(1, len(y) // 2000)
 
     return {
         "start_sec": round(start_sec, 3),
@@ -338,6 +368,14 @@ def zoom_ltsa_window(
             "times": [round(float(t), 3) for t in times[::t_step]],
             "freqs": [round(float(f), 1) for f in freqs[::f_step]],
             "z": np.round(D_db[::f_step, ::t_step], 2).tolist(),
+        },
+        "timeseries": {
+            "times": [round(float(t), 4) for t in (np.arange(len(y))[::time_step] / out_sr + start_sec)],
+            "values": np.round(y[::time_step], 6).tolist(),
+        },
+        "spectrum": {
+            "freqs": np.round(spec_freqs[::spec_step], 2).tolist(),
+            "psd_db": np.round(10.0 * np.log10(np.maximum(spec_psd[::spec_step], 1e-20)), 2).tolist(),
         },
     }
 
@@ -360,6 +398,9 @@ def add_logger_event(
     notes: str = "",
     deployment: str = "default_deployment",
     log_path: str = LOGGER_PATH,
+    min_hz: Optional[float] = None,
+    max_hz: Optional[float] = None,
+    received_level_db: Optional[float] = None,
 ) -> dict[str, Any]:
     """Append a Triton Logger Remora encounter record."""
     items = load_logger_events(log_path)
@@ -372,6 +413,9 @@ def add_logger_event(
         "species_or_source": species_or_source.strip() or "Unknown",
         "call_type": call_type.strip(),
         "notes": notes.strip(),
+        "min_hz": min_hz,
+        "max_hz": max_hz,
+        "received_level_db": received_level_db,
         "logged_at": datetime.now(timezone.utc).isoformat(),
     }
     items.append(entry)
@@ -397,7 +441,8 @@ def export_logger_csv(events: list[dict[str, Any]]) -> str:
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(
-        ["ID", "Deployment", "Start_Sec", "End_Sec", "Category", "Species_Or_Source", "Call_Type", "Notes", "Logged_At"]
+        ["ID", "Deployment", "Start_Sec", "End_Sec", "Category", "Species_Or_Source",
+         "Call_Type", "Min_Hz", "Max_Hz", "Received_Level_dB", "Notes", "Logged_At"]
     )
     for ev in events:
         writer.writerow(
@@ -409,6 +454,9 @@ def export_logger_csv(events: list[dict[str, Any]]) -> str:
                 ev.get("category", ""),
                 ev.get("species_or_source", ""),
                 ev.get("call_type", ""),
+                ev.get("min_hz", ""),
+                ev.get("max_hz", ""),
+                ev.get("received_level_db", ""),
                 ev.get("notes", ""),
                 ev.get("logged_at", ""),
             ]

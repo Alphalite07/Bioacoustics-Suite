@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import numpy as np
 from typing import Sequence
 
 
@@ -35,6 +36,27 @@ def main(argv: Sequence[str] | None = None) -> None:
     ltsa_parser.add_argument("--freq-bin", type=float, default=200.0)
     ltsa_parser.add_argument("--max-freq", type=float, default=None)
     ltsa_parser.add_argument("--recursive", action="store_true")
+
+    build_ltsa_parser = commands.add_parser("build-ltsa", help="Build a Triton LTSA")
+    build_ltsa_parser.add_argument("input_dir")
+    build_ltsa_parser.add_argument("--out", default="deployment.ltsa")
+    build_ltsa_parser.add_argument("--tave", type=float, default=5.0)
+    build_ltsa_parser.add_argument("--dfreq", type=float, default=200.0)
+
+    decimate_parser = commands.add_parser("decimate", help="Anti-alias and decimate WAV audio")
+    decimate_parser.add_argument("input")
+    decimate_parser.add_argument("--target-sr", type=int, required=True)
+    decimate_parser.add_argument("--out")
+
+    flac_parser = commands.add_parser("audio2flac", help="Convert audio to FLAC")
+    flac_parser.add_argument("input")
+    flac_parser.add_argument("--out")
+
+    restore_parser = commands.add_parser("flac2audio", help="Convert FLAC to WAV")
+    restore_parser.add_argument("input")
+    restore_parser.add_argument("--out")
+
+    remora_parser = commands.add_parser("remoras", help="List Triton-style Remora plugins")
 
     praat_parser = commands.add_parser("praat", help="Extract Praat features from one audio file")
     praat_parser.add_argument("audio_file")
@@ -95,6 +117,37 @@ def main(argv: Sequence[str] | None = None) -> None:
         if args.recursive:
             ltsa_args.append("--recursive")
         ltsa_main(ltsa_args)
+    elif args.command == "build-ltsa":
+        from ..triton_ltsa import compute_ltsa_from_files
+        from ..triton_features import write_ltsa
+        import os
+        files = [
+            os.path.join(args.input_dir, name)
+            for name in sorted(os.listdir(args.input_dir))
+            if name.lower().endswith((".wav", ".flac", ".xwav"))
+        ]
+        result = compute_ltsa_from_files(files, time_bin_sec=args.tave, freq_bin_hz=args.dfreq)
+        if args.out.lower().endswith(".ltsa"):
+            write_ltsa(args.out, np.asarray(result["ltsa_db"]),
+                       np.asarray(result["freqs"]), np.asarray(result["times"]),
+                       result["sample_rate"], args.tave, args.dfreq)
+        else:
+            from ..triton_ltsa import save_ltsa_npz
+            save_ltsa_npz(result, args.out)
+        print(json.dumps({"output": args.out, "num_files": result["num_files"],
+                          "duration_sec": result["total_duration_sec"]}, indent=2))
+    elif args.command == "decimate":
+        from ..triton_features import decimate_file
+        print(json.dumps({"output": decimate_file(args.input, args.target_sr, args.out)}, indent=2))
+    elif args.command == "audio2flac":
+        from ..triton_features import audio_to_flac
+        print(json.dumps({"output": audio_to_flac(args.input, args.out)}, indent=2))
+    elif args.command == "flac2audio":
+        from ..triton_features import flac_to_audio
+        print(json.dumps({"output": flac_to_audio(args.input, args.out)}, indent=2))
+    elif args.command == "remoras":
+        from ..remoras import list_remoras
+        print(json.dumps({"remoras": list_remoras()}, indent=2))
     elif args.command == "praat":
         from ..praat import extract_praat_features
 

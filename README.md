@@ -12,7 +12,8 @@
 [![PyTorch](https://img.shields.io/badge/Deep_Learning-PyTorch_%2B_Torchvision-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](bioacoustics/models.py)
 [![Ultralytics](https://img.shields.io/badge/Vision-YOLO26_%2F_YOLO11_%2B_ByteTrack-111F68?style=flat-square)](bioacoustics/vision.py)
 [![Praat](https://img.shields.io/badge/Physics-Praat_%2B_Librosa-6D28D9?style=flat-square)](bioacoustics/praat.py)
-[![Tests](https://img.shields.io/badge/Tests-30_Passing-16A34A?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-48_Passing-16A34A?style=flat-square)](tests/)
+[![CI](https://github.com/Alphalite07/Bioacoustics-Suite/actions/workflows/ci.yml/badge.svg)](https://github.com/Alphalite07/Bioacoustics-Suite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
 `#bioacoustics` · `#marine-mammals` · `#dolphin-echolocation` · `#pamguard` · `#triton-ltsa` · `#aplose` · `#praat` · `#raven-pro` · `#pytorch` · `#yolo26`
@@ -135,6 +136,22 @@ For a multi-file project, index verified human annotations in SQLite, sort uncer
 ## Deployment Workspace
 
 Switch the top-bar workspace to **Multi-File Deployment**, create a project from a local audio directory, and index WAV/FLAC headers and hashes in place. The deployment LTSA is disk-backed; clicking its timeline loads a bounded native-sample-rate slice for APLOSE or PAMGuard. Optional video can be attached with `video_offset_sec`; clicking the acoustic timeline seeks the video, and the optional YOLO/ByteTrack action produces annotated playback.
+
+## Triton Docked Workstation
+
+The **Triton LTSA & Logger** workspace provides a left-side Plot Options and DSP control dock, a synchronized center plot stack, a Logger/Soundscape/Click Detector drawer, and a collapsible timestamped console. LTSA time-frequency selections load that exact audio interval into the spectrogram, waveform, and Welch PSD panes. The `.tf` transfer function can calibrate Soundscape Metrics; display filtering is applied only to the selected playback/visualization segment and does not change source audio.
+
+The Remora drawer can log picks and effort intervals, export Logger CSV or Raven selection tables, compute calibrated decidecade levels, and run an impulse-click detector. The Tools panel exposes audio-to-FLAC, FLAC-to-WAV, anti-aliased decimation, LTSA construction, and timestamped deployment sequencing. Existing AI Lab, APLOSE, Praat, and Sentinel workspaces remain available from both the main navigation and Remora drawer.
+
+The following local API routes back these controls:
+
+- `POST /api/remoras/soundscape` — upload `file` and optional `.tf` as `tf_file`; Welch PSD uses density scaling and decidecade/broadband levels are integrated in linear power before conversion to dB.
+- `POST /api/triton/detect-clicks` — upload `file`; optional `low_hz`, `high_hz`, and `threshold_sigma` form values.
+- `POST /api/triton/transfer-function/interpolate` — upload `.tf` as `file` and a JSON array in `frequencies_hz`.
+- `POST /api/triton/deployment/sequence?folder_path=...` — sequences audio in a server-visible folder and reports off-duty gaps using file durations.
+- `POST /api/ltsa/jobs/{job_id}/zoom` — returns spectrogram, waveform, and Welch PSD data for the requested interval.
+
+Keyboard shortcuts in the workstation: **← / →** step through the selected interval, **+ / -** zoom, **Space** toggle playback, and **L** log the current pick. Shortcuts are disabled while editing a form control. Deployment paths must be visible to the server process; uploaded audio and calibration files are stored only in temporary per-request folders and cleaned after processing.
 
 ---
 
