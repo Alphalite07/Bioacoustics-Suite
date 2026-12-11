@@ -32,11 +32,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends libsndfile1 ffmpeg
           python -m pip install -e .
           python -m pip install pytest httpx
-      - name: Run offline Python tests
-        run: python -m pytest -q
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+      - name: Run offline Python tests
+        run: python -m pytest -q

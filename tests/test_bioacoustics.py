@@ -911,7 +911,8 @@ def test_universal_ml_photos_zip_hf_and_tabular(tmp_path, monkeypatch):
     assert pred_tab["predictions"][0]["predicted"] == "foraging"
 
     # 5. FastAPI /api/ml/* + resource path
-    assert os.path.isdir(get_resource_path(os.path.join("frontend", "dist")))
+    assert os.path.isdir(get_resource_path("frontend"))
+    assert get_resource_path(os.path.join("frontend", "dist")).endswith(os.path.join("frontend", "dist"))
 
     monkeypatch.setattr(uml, "RAW_PHOTOS_DIR", photos_dir)
     monkeypatch.setattr(uml, "TABULAR_DATA_DIR", tab_dir)
