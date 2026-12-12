@@ -88,6 +88,10 @@ python -m pytest tests/test_citation_files.py -q
 Use Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`). One
 logical change per commit. Say why the change is needed in the body.
 
+Commits must not carry AI attribution trailers. Do not add `Co-Authored-By`
+lines for tools, "Generated with" lines or robot emoji. The author and
+committer are the repository owner only.
+
 ## Reporting bugs
 
 Use the issue template in `.github/ISSUE_TEMPLATE/bug_report.md`. Include:
