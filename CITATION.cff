@@ -4,22 +4,92 @@ title: "Bioacoustics Suite"
 type: software
 version: "1.2.0"
 date-released: "2026-12-11"
+abstract: "Marine and ultrasonic passive acoustic monitoring workbench with a five-preset Canvas 2D UI, native-rate (96-500 kHz) analysis, Triton-style LTSA, PAMGuard-style detectors, Praat forensics, acoustic indices and reproducible thesis export bundles."
 authors:
   - alias: "Alphalite07"
 repository-code: "https://github.com/Alphalite07/Bioacoustics-Suite"
+url: "https://github.com/Alphalite07/Bioacoustics-Suite"
 license: MIT
 keywords:
   - bioacoustics
   - passive-acoustic-monitoring
   - marine-mammals
+  - dolphin-echolocation
+  - ultrasonic-audio
   - ltsa
+  - triton
+  - pamguard
+  - raven-pro
   - praat
+  - parselmouth
+  - acoustic-indices
   - deep-learning
   - reproducibility
 references:
   - type: software
-    title: "Triton"
+    title: "Praat: doing phonetics by computer"
     authors:
-      - name: "Marine Bioacoustics Research Collaborative"
-    repository-code: "https://github.com/MarineBioAcousticsRC/Triton"
-    notes: "Scientific LTSA and Remora design inspiration."
+      - family-names: "Boersma"
+        given-names: "Paul"
+      - family-names: "Weenink"
+        given-names: "David"
+    url: "https://www.praat.org/"
+    notes: "Acoustic forensics: F0, jitter, shimmer, HNR, formants and TextGrid export."
+  - type: article
+    title: "Introducing Parselmouth: A Python interface to Praat"
+    authors:
+      - family-names: "Jadoul"
+        given-names: "Yannick"
+      - family-names: "Thompson"
+        given-names: "Bill"
+      - family-names: "de Boer"
+        given-names: "Bart"
+    journal: "Journal of Phonetics"
+    volume: 71
+    start: 1
+    end: 15
+    year: 2018
+    doi: "10.1016/j.wocn.2018.07.001"
+  - type: article
+    title: "PAMGUARD: Semiautomated, open source software for real-time acoustic detection and localization of cetaceans"
+    authors:
+      - family-names: "Gillespie"
+        given-names: "Douglas"
+      - family-names: "Mellinger"
+        given-names: "David"
+    journal: "The Journal of the Acoustical Society of America"
+    volume: 125
+    issue: 4
+    start: 2547
+    year: 2009
+    doi: "10.1121/1.4808713"
+  - type: article
+    title: "TRITON software package: Analyzing large passive acoustic monitoring data sets using MATLAB"
+    authors:
+      - family-names: "Wiggins"
+        given-names: "Sean M."
+      - family-names: "Roch"
+        given-names: "Marie A."
+      - family-names: "Hildebrand"
+        given-names: "John A."
+    journal: "The Journal of the Acoustical Society of America"
+    volume: 128
+    issue: 4
+    start: 2299
+    year: 2010
+    doi: "10.1121/1.3508074"
+  - type: software
+    title: "Raven Pro: Interactive Sound Analysis Software"
+    version: "1.6.5"
+    authors:
+      - name: "K. Lisa Yang Center for Conservation Bioacoustics at the Cornell Lab of Ornithology"
+    url: "https://ravensoundsoftware.com/"
+    year: 2024
+  - type: software
+    title: "PyTorch: An Imperative Style, High-Performance Deep Learning Library"
+    authors:
+      - family-names: "Paszke"
+        given-names: "Adam"
+    year: 2019
+    url: "https://pytorch.org/"
+    notes: "CNN training for the acoustic classifier and active-learning rounds."

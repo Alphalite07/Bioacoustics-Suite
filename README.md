@@ -18,7 +18,7 @@
 
 `#bioacoustics` · `#marine-mammals` · `#dolphin-echolocation` · `#pamguard` · `#triton-ltsa` · `#aplose` · `#praat` · `#raven-pro` · `#pytorch` · `#yolo26`
 
-[Quick Start](#quick-start) · [Workbench Presets](#workbench-presets) · [AI Studio](#teach-the-ai-from-any-data) · [Deployment Workspace](#deployment-workspace) · [Methods](#methods) · [Feature Comparison](#how-it-compares) · [Technical Reference](#technical-reference-expandable)
+[Quick Start](#quick-start) · [Workbench Presets](#workbench-presets) · [AI Studio](#teach-the-ai-from-any-data) · [Deployment Workspace](#deployment-workspace) · [Documentation](#documentation) · [Methods](#methods) · [Feature Comparison](#how-it-compares) · [Technical Reference](#technical-reference-expandable)
 
 </div>
 
@@ -170,9 +170,25 @@ Keyboard shortcuts in the workstation: **← / →** step through the selected i
 
 ---
 
+## Documentation
+
+| Document | What it contains |
+| :--- | :--- |
+| [docs/METHODS.md](docs/METHODS.md) | Equations, units, default parameters, module paths and citations for every measurement |
+| [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md) | Examiner guide: environment, benchmarks, real-data evaluation and bundle verification |
+| [docs/REFERENCES.bib](docs/REFERENCES.bib) | BibTeX library for every reference used by the project |
+| [CITATION.cff](CITATION.cff) | Software citation metadata and upstream references |
+| [CHANGELOG.md](CHANGELOG.md) | Release history from v1.0 to v1.2 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, checks, and how to add a detector or preset |
+
+The in-app **Help → About & Citations** dialog shows the same key references and
+copies the BibTeX with one click.
+
+---
+
 ## Methods
 
-The full scientific reference is in **[docs/METHODS.md](docs/METHODS.md)**. It gives the equations, units, implementation modules and peer-reviewed citations for native ultrasonic preservation, hydrophone SPL calibration, TDOA bearings, Triton LTSA, TKEO clicks and buzz thresholds, whistle contours and DTW, GPL detection, Praat acoustics, soundscape indices, active-learning splits and `run_manifest.json` reproducibility.
+The full scientific reference is in **[docs/METHODS.md](docs/METHODS.md)**. It gives the equations, units, default parameters, implementation modules and peer-reviewed citations for native ultrasonic preservation, hydrophone SPL calibration, TDOA bearings, Triton LTSA, TKEO clicks and buzz thresholds, whistle contours and DTW, GPL detection, Praat acoustics, soundscape indices, active-learning splits and `run_manifest.json` reproducibility.
 
 ---
 
@@ -340,6 +356,46 @@ Bioacoustics-Suite/
 ```
 
 The suite runs offline with no model-weight downloads. The live count is on the [CI badge](https://github.com/Alphalite07/Bioacoustics-Suite/actions/workflows/ci.yml) so it never goes stale. Tests cover multi-taxa DSP, Triton LTSA, APLOSE, Praat forensics, annotation import round-trips, deployment summaries, Universal ML and the YOLO models.
+
+## How to Cite
+
+If you use Bioacoustics Suite in a thesis or paper, cite the software release
+and the methods it implements. The BibTeX entry below is also in
+[`docs/REFERENCES.bib`](docs/REFERENCES.bib) as `bioacoustics_suite_v1_2`.
+
+```bibtex
+@software{bioacoustics_suite_v1_2,
+  author  = {{Alphalite07}},
+  title   = {Bioacoustics Suite},
+  version = {1.2.0},
+  year    = {2026},
+  url     = {https://github.com/Alphalite07/Bioacoustics-Suite},
+  note    = {MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
+}
+```
+
+Machine-readable metadata is in [CITATION.cff](CITATION.cff). Cite each method
+you rely on as well; the mapping is in [docs/METHODS.md](docs/METHODS.md).
+
+## References & Acknowledgements
+
+The scientific basis of this project comes from published tools and methods:
+
+- **Triton / LTSA** — Wiggins & Hildebrand (2007); Wiggins, Roch & Hildebrand (2010).
+- **PAMGuard** — Gillespie et al. (2008); Gillespie & Mellinger (2009).
+- **Raven Pro** — K. Lisa Yang Center for Conservation Bioacoustics, Cornell Lab of Ornithology (2024).
+- **OSmOSE APLOSE** — Keribin, Morin & Vovard / Project OSmOSE (2024).
+- **Praat & Parselmouth** — Boersma & Weenink; Jadoul, Thompson & de Boer (2018).
+- **TKEO click detection** — Kandia & Stylianou (2006).
+- **Generalised power-law detector** — Helble et al. (2012).
+- **Soundscape indices** — Pieretti, Farina & Morri (2011); Villanueva-Rivera et al. (2011); Boelman et al. (2007); Kasten et al. (2012).
+- **Reference dataset** — Sayigh et al. (2016), Watkins Marine Mammal Sound Database.
+- **Deep learning and audio** — He et al. (2016); Liu et al. (2022); Tan & Le (2019); Howard et al. (2019); Zhang et al. (2022); Paszke et al. (2019); McFee et al. (2015).
+
+Full entries with DOIs are in [docs/REFERENCES.bib](docs/REFERENCES.bib). Thanks
+to the maintainers of Triton, PAMGuard, Raven Pro, APLOSE, Praat, Parselmouth,
+PyTorch, torchvision, librosa, FastAPI and React, whose open work this project
+builds on.
 
 ## License & Citation
 
