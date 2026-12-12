@@ -313,6 +313,10 @@ biosuite benchmark --mode real --input-dir recordings --ground-truth selections.
 biosuite validate --output-dir benchmarks
 biosuite validate --real-dir recordings --gt-dir raven_tables
 
+# Headless folder analysis: Raven tables, CSV, LaTeX table and run manifest
+biosuite analyze <input_dir> --output-dir <out_dir>
+# Optional: --max-seconds N (first N seconds of each file) and --sensitivity-dbv DBV
+
 # Package standalone Windows Server & Desktop .exe bundles
 python build_exe.py --mode both
 ```

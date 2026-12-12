@@ -25,6 +25,15 @@ All notable changes to Bioacoustics Suite are recorded here. The format follows
 - `docs/METHODS.md` scientific reference, `docs/REFERENCES.bib` BibTeX
   library, and `docs/REPRODUCIBILITY.md` examiner guide.
 - In-app **Help → About & Citations** modal with one-click BibTeX copy.
+- `biosuite analyze <input_dir> --output-dir <out_dir>`: headless batch analysis
+  of a folder of WAV/FLAC recordings, with Raven tables, CSV, a LaTeX table and
+  a run manifest. Optional `--max-seconds` and `--sensitivity-dbv`.
+- Hydrophone calibration presets in the PAMGuard Sound Acquisition module
+  (Uncalibrated, SoundTrap ST300/ST600, HARP, C57, Custom), with a manual
+  sensitivity field.
+- NOAA SanctSound real-data validation on four public 15-minute recordings
+  (two at 96 kHz, two at 48 kHz): `benchmarks/real_validation.md`,
+  `real_validation.tex`, diagnostic spectrograms and `run_manifest.json`.
 - Offline synthetic SNR benchmark, thesis export bundle, and `run_manifest.json`
   SHA-256 provenance sidecars.
 - pytest coverage for annotation import round-trips, deployment summaries,
@@ -47,6 +56,14 @@ All notable changes to Bioacoustics Suite are recorded here. The format follows
 
 ### Fixed
 
+- Workbench detector runs now send the signed hydrophone sensitivity (dB re
+  1 V/µPa, for example `-165 dBV`) and the calibration flag, so near-zero SPL
+  values no longer come back uncalibrated.
+- `ADI` and `AEI` returned 0 on unscaled spectra because of an absolute `-50 dB`
+  threshold. Both indices now use the share of linear power in each 1 kHz band.
+- Diagnostic spectrograms were near black. They are now scaled to the 99.9th
+  percentile magnitude (`-70` to `+3 dB`) so loud transients do not hide the
+  rest of the recording.
 - PAMGuard preset dark theme coverage and Triton frequency zoom clipping in the
   documentation screenshots.
 - Annotation bounds are clamped to the recording duration and Nyquist limit on
