@@ -91,7 +91,7 @@ def test_citation_cff_is_valid_yaml_and_complete():
     for needle in ("praat", "parselmouth", "pamguard", "triton", "raven", "pytorch"):
         assert needle in titles, f"CITATION.cff references are missing {needle}"
     for item in references:
-        assert item.get("type") in {"software", "article", "book", "conference-paper"}
+        assert item.get("type") in {"software", "article", "book", "conference-paper", "dataset"}
 
 
 def test_methods_document_cites_verified_keys():

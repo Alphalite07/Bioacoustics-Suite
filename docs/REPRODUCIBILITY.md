@@ -86,12 +86,128 @@ the table came from this exact code revision.
 
 ---
 
-## 3. Real-world dataset evaluation
+## 3. Physical validation proof
+
+The proof re-derives known answers from synthetic signals. It runs offline and
+takes about ten seconds, mostly for the 6 × 30 s deployment timing check.
+
+```bash
+biosuite validate --output-dir benchmarks
+```
+
+| File | Content |
+| :--- | :--- |
+| `benchmarks/validation_proof.json` | Every measurement, error, tolerance and verdict |
+| `benchmarks/validation_proof.md` | Table for the appendix |
+| `benchmarks/validation_proof.tex` | LaTeX table (`booktabs`) ready for `\\input` |
+
+A run where any error exceeds its tolerance exits with a failing status and
+`"all_passed": false` in the JSON. Tolerances: 0.05 dB (SPL), 50 Hz (peak
+frequency), 2.0° (bearing), 1.0 ms (inter-click interval), 1.0 Hz (F0).
+
+The real-time factor is `audio seconds / wall-clock seconds` for a six-file,
+96 kHz, 30 s deployment. Peak memory is `tracemalloc`'s peak traced allocation.
+Compare runs on the same machine only: tracing, CPU model and library versions
+change both numbers.
+
+---
+
+## 4. Public recordings for real-data validation
+
+Real recordings are not redistributed. Download them from the provider, then
+point `biosuite validate --real-dir` at the folder.
+
+### Watkins Marine Mammal Sound Database
+
+Provider: Woods Hole Oceanographic Institution and New Bedford Whaling Museum
+(`https://www.whalingmuseum.org/`). Cite Sayigh et al. (2016),
+doi:10.1121/2.0000358, and keep the required academic, non-commercial
+attribution "Watkins Marine Mammal Sound Database / New Bedford Whaling Museum".
+
+1. Open `https://cis.whoi.edu/science/B/whalesounds/index.cfm`.
+2. Choose a species and use its download links to save the WAV files.
+3. The site does not publish stable per-file URLs, so save the files by hand
+   into `data/real/`. Record the species and the date you downloaded them.
+
+### NOAA SanctSound (NCEI)
+
+Provider: NOAA Office of National Marine Sanctuaries and U.S. Navy, archived by
+NOAA NCEI. Cite the dataset: doi:10.25921/saca-sp25.
+
+The public Google Cloud Storage bucket is `gs://noaa-passive-bioacoustic`.
+Browse it or copy one deployment folder:
+
+```bash
+# List the SanctSound audio tree
+curl -s "https://storage.googleapis.com/storage/v1/b/noaa-passive-bioacoustic/o?prefix=sanctsound/audio/&delimiter=/" | head -c 4000
+
+# Copy one deployment (swap the site and deployment IDs for your own)
+gsutil -m cp -r "gs://noaa-passive-bioacoustic/sanctsound/audio/fk01/sanctsound_fk01_01" data/real/fk01
+```
+
+Equivalent HTTPS download of a single object:
+
+```bash
+curl -L -o data/real/sample.wav \
+  "https://storage.googleapis.com/noaa-passive-bioacoustic/sanctsound/audio/fk01/sanctsound_fk01_01/<file>.wav"
+```
+
+You can also request files with the NCEI Passive Acoustic Data map
+(`https://www.ncei.noaa.gov/maps/passive-acoustic-data/`). The project-level
+collection DOI is doi:10.25921/PF0H-SQ72.
+
+SanctSound deployments record at 48 kHz or lower; they are useful for detector
+and index behaviour but do not exercise the ultrasonic band. Use a 96–192 kHz
+hydrophone recording (or the built-in Triton/PAMGuard presets) for Nyquist
+checks.
+
+---
+
+## 5. Run the real-data validation
+
+```bash
+biosuite validate \
+  --output-dir benchmarks \
+  --real-dir data/real \
+  --max-seconds 60
+```
+
+Outputs:
+
+| File | Content |
+| :--- | :--- |
+| `benchmarks/real_validation.md` | Detections, indices, physical sanity checks |
+| `benchmarks/real_validation.tex` | LaTeX tables |
+| `benchmarks/real_spectrogram_*.png` | 300 DPI native-rate spectrograms with click and whistle overlays |
+| `benchmarks/run_manifest.json` | SHA-256, sample rate and duration of every input |
+
+With human Raven Pro selections, add the ground-truth folder:
+
+```bash
+biosuite validate --output-dir benchmarks/real --real-dir data/real --gt-dir data/raven
+```
+
+Selection tables must use the standard Raven Pro tab-delimited columns, and the
+`Begin File` value must match the recording file name. Scores are IoU-matched
+with a 0.1 threshold and reported as precision, recall, F1 and false
+positives per analyzed hour. State which files and which threshold produced a
+published number.
+
+Check the hashes before you quote a table:
+
+```bash
+python -c "import json,pathlib;m=json.loads(pathlib.Path('benchmarks/run_manifest.json').read_text());print([f['sha256'][:16] for f in m['files']])"
+```
+
+---
+
+## 6. Real-world dataset evaluation
 
 Use real recordings plus a human-made Raven Pro selection table as ground
-truth. The Watkins Marine Mammal Sound Database (Sayigh et al., 2016) and DCLDE
-workshop datasets are suitable public sources. Download them yourself; they are
-not redistributed with this repository.
+truth. Download the recordings as described in section 4; they are not
+redistributed with this repository. This path runs the synthetic-style benchmark
+harness, while `biosuite validate --real-dir` (section 5) runs the full workbench
+pipeline and writes diagnostic figures.
 
 ```bash
 biosuite benchmark \
@@ -112,7 +228,7 @@ each table.
 
 ---
 
-## 4. Verify the Thesis Export Bundle
+## 7. Verify the Thesis Export Bundle
 
 1. Open the workbench and load a project or a single recording.
 2. Choose **File → Export Thesis Bundle (.zip)** (or **Project → Export Thesis
@@ -150,7 +266,7 @@ reusing the old figures.
 
 ---
 
-## 5. Reproducing a specific thesis figure
+## 8. Reproducing a specific thesis figure
 
 1. Note the figure number, the `run_manifest.json` hash and the git revision.
 2. Check out that revision: `git checkout <revision>`.
@@ -165,7 +281,7 @@ new figure is traceable in the same way.
 
 ---
 
-## 6. Determinism notes
+## 9. Determinism notes
 
 - Detectors use fixed thresholds from the UI or API; no random state.
 - CNN training is seeded (`seed` field, default 42) and split by file group, so
@@ -180,7 +296,7 @@ results.
 
 ---
 
-## 7. References
+## 10. References
 
 All scientific references are in `docs/REFERENCES.bib`. The mathematical
 definitions are in `docs/METHODS.md`. Software citation metadata is in

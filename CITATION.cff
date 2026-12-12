@@ -4,7 +4,7 @@ title: "Bioacoustics Suite"
 type: software
 version: "1.2.0"
 date-released: "2026-12-11"
-abstract: "Marine and ultrasonic passive acoustic monitoring workbench with a five-preset Canvas 2D UI, native-rate (96-500 kHz) analysis, Triton-style LTSA, PAMGuard-style detectors, Praat forensics, acoustic indices and reproducible thesis export bundles."
+abstract: "Marine and ultrasonic passive acoustic monitoring workbench with a five-preset Canvas 2D UI, native-rate (96-500 kHz) analysis, Triton-style LTSA, PAMGuard-style detectors, Praat forensics, acoustic indices, reproducible thesis export bundles and deterministic physical validation proofs."
 authors:
   - alias: "Alphalite07"
 repository-code: "https://github.com/Alphalite07/Bioacoustics-Suite"
@@ -26,6 +26,135 @@ keywords:
   - deep-learning
   - reproducibility
 references:
+  - type: conference-paper
+    title: "High-frequency Acoustic Recording Package (HARP) for broad-band, long-term marine mammal monitoring"
+    authors:
+      - family-names: "Wiggins"
+        given-names: "Sean M."
+      - family-names: "Hildebrand"
+        given-names: "John A."
+    collection-title: "Proceedings of the 2007 Symposium on Underwater Technology and Workshop on Scientific Use of Submarine Cables and Related Technologies"
+    start: 551
+    end: 557
+    year: 2007
+    publisher:
+      name: "IEEE"
+    doi: "10.1109/UT.2007.370760"
+  - type: article
+    title: "TRITON software package: Analyzing large passive acoustic monitoring data sets using MATLAB"
+    authors:
+      - family-names: "Wiggins"
+        given-names: "Sean M."
+      - family-names: "Roch"
+        given-names: "Marie A."
+      - family-names: "Hildebrand"
+        given-names: "John A."
+    journal: "The Journal of the Acoustical Society of America"
+    volume: 128
+    issue: 4
+    start: 2299
+    year: 2010
+    doi: "10.1121/1.3508074"
+    url: "https://www.cetus.ucsd.edu/technologies_triton.html"
+  - type: article
+    title: "PAMGUARD: Semiautomated, open source software for real-time acoustic detection and localization of cetaceans"
+    authors:
+      - family-names: "Gillespie"
+        given-names: "Douglas"
+      - family-names: "Mellinger"
+        given-names: "David"
+    journal: "The Journal of the Acoustical Society of America"
+    volume: 125
+    issue: 4
+    start: 2547
+    year: 2009
+    doi: "10.1121/1.4808713"
+    url: "https://www.pamguard.org/"
+  - type: conference-paper
+    title: "PAMGUARD: Semiautomated, open source software for real-time acoustic detection and localisation of cetaceans"
+    authors:
+      - family-names: "Gillespie"
+        given-names: "Douglas"
+      - family-names: "Gordon"
+        given-names: "Jonathan"
+      - family-names: "McHugh"
+        given-names: "Rene"
+      - family-names: "McLaren"
+        given-names: "Douglas"
+      - family-names: "Mellinger"
+        given-names: "David"
+      - family-names: "Redmond"
+        given-names: "Philip"
+      - family-names: "Thode"
+        given-names: "Aaron"
+      - family-names: "Trinder"
+        given-names: "Paul"
+      - family-names: "Deng"
+        given-names: "Xiang Yong"
+    collection-title: "Proceedings of the Institute of Acoustics"
+    volume: 30
+    issue: 5
+    start: 54
+    end: 62
+    year: 2008
+  - type: article
+    title: "PAMGuard: Application software for passive acoustic detection, classification, and localisation of animal sounds"
+    authors:
+      - family-names: "Gillespie"
+        given-names: "Douglas"
+      - family-names: "Macaulay"
+        given-names: "Jamie"
+      - family-names: "Oswald"
+        given-names: "Mark"
+      - family-names: "Roch"
+        given-names: "Marie"
+    journal: "The Journal of the Acoustical Society of America"
+    volume: 159
+    start: 437
+    end: 443
+    year: 2026
+    doi: "10.1121/10.0042245"
+  - type: software
+    title: "Raven Pro: Interactive Sound Analysis Software"
+    version: "1.6.5"
+    authors:
+      - name: "K. Lisa Yang Center for Conservation Bioacoustics at the Cornell Lab of Ornithology"
+    url: "https://www.ravensoundsoftware.com/"
+    year: 2024
+  - type: book
+    title: "Raven Pro 1.4 User's Manual"
+    authors:
+      - family-names: "Charif"
+        given-names: "Robert A."
+      - family-names: "Waack"
+        given-names: "Ann M."
+      - family-names: "Strickman"
+        given-names: "Lisa M."
+    publisher:
+      name: "Cornell Lab of Ornithology"
+    year: 2010
+  - type: software
+    title: "APLOSE: A scalable web-based annotation tool for marine bioacoustics"
+    authors:
+      - family-names: "Keribin"
+        given-names: "Emmanuelle"
+      - family-names: "Morin"
+        given-names: "Émilie"
+      - family-names: "Vovard"
+        given-names: "Romain"
+    url: "https://github.com/Project-OSmOSE/APLOSE"
+    year: 2024
+    notes: "ENSTA Bretagne, Lab-STICC UMR CNRS 6285."
+  - type: article
+    title: "Accurate short-term analysis of the fundamental frequency and the harmonics-to-noise ratio of a sampled sound"
+    authors:
+      - family-names: "Boersma"
+        given-names: "Paul"
+    journal: "Proceedings of the Institute of Phonetic Sciences"
+    volume: 17
+    start: 97
+    end: 110
+    year: 1993
   - type: software
     title: "Praat: doing phonetics by computer"
     authors:
@@ -33,7 +162,7 @@ references:
         given-names: "Paul"
       - family-names: "Weenink"
         given-names: "David"
-    url: "https://www.praat.org/"
+    url: "https://praat.org"
     notes: "Acoustic forensics: F0, jitter, shimmer, HNR, formants and TextGrid export."
   - type: article
     title: "Introducing Parselmouth: A Python interface to Praat"
@@ -50,46 +179,269 @@ references:
     end: 15
     year: 2018
     doi: "10.1016/j.wocn.2018.07.001"
-  - type: article
-    title: "PAMGUARD: Semiautomated, open source software for real-time acoustic detection and localization of cetaceans"
+  - type: conference-paper
+    title: "On a simple algorithm to calculate the 'energy' of a signal"
     authors:
-      - family-names: "Gillespie"
-        given-names: "Douglas"
-      - family-names: "Mellinger"
-        given-names: "David"
+      - family-names: "Kaiser"
+        given-names: "James F."
+    collection-title: "Proceedings of the IEEE International Conference on Acoustics, Speech, and Signal Processing (ICASSP-90)"
+    start: 381
+    end: 384
+    year: 1990
+    doi: "10.1109/ICASSP.1990.115702"
+  - type: article
+    title: "Detection of sperm whale clicks based on the Teager-Kaiser energy operator"
+    authors:
+      - family-names: "Kandia"
+        given-names: "V."
+      - family-names: "Stylianou"
+        given-names: "Y."
+    journal: "Applied Acoustics"
+    volume: 67
+    issue: 11-12
+    start: 1144
+    end: 1163
+    year: 2006
+    doi: "10.1016/j.apacoust.2006.05.007"
+  - type: article
+    title: "Automated extraction of odontocete whistle contours"
+    authors:
+      - family-names: "Roch"
+        given-names: "Marie A."
+      - family-names: "Brandes"
+        given-names: "T. Scott"
+      - family-names: "Patel"
+        given-names: "Brij"
+      - family-names: "Barkley"
+        given-names: "Yvonne"
+      - family-names: "Baumann-Pickering"
+        given-names: "Simone"
+      - family-names: "Soldevilla"
+        given-names: "Melissa S."
     journal: "The Journal of the Acoustical Society of America"
-    volume: 125
+    volume: 130
     issue: 4
-    start: 2547
-    year: 2009
-    doi: "10.1121/1.4808713"
+    start: 2212
+    end: 2223
+    year: 2011
+    doi: "10.1121/1.3624821"
   - type: article
-    title: "TRITON software package: Analyzing large passive acoustic monitoring data sets using MATLAB"
+    title: "A generalized power-law detection algorithm for humpback whale vocalizations"
     authors:
-      - family-names: "Wiggins"
-        given-names: "Sean M."
+      - family-names: "Helble"
+        given-names: "Tyler A."
+      - family-names: "Ierley"
+        given-names: "Glenn R."
+      - family-names: "D'Spain"
+        given-names: "Gerald L."
       - family-names: "Roch"
         given-names: "Marie A."
       - family-names: "Hildebrand"
         given-names: "John A."
     journal: "The Journal of the Acoustical Society of America"
-    volume: 128
+    volume: 131
     issue: 4
-    start: 2299
-    year: 2010
-    doi: "10.1121/1.3508074"
-  - type: software
-    title: "Raven Pro: Interactive Sound Analysis Software"
-    version: "1.6.5"
+    start: 2682
+    end: 2699
+    year: 2012
+    doi: "10.1121/1.3685790"
+  - type: article
+    title: "A new methodology to infer the singing activity of an avian community: The Acoustic Complexity Index (ACI)"
     authors:
-      - name: "K. Lisa Yang Center for Conservation Bioacoustics at the Cornell Lab of Ornithology"
-    url: "https://ravensoundsoftware.com/"
-    year: 2024
-  - type: software
+      - family-names: "Pieretti"
+        given-names: "Nadia"
+      - family-names: "Farina"
+        given-names: "Almo"
+      - family-names: "Morri"
+        given-names: "Davide"
+    journal: "Ecological Indicators"
+    volume: 11
+    issue: 3
+    start: 868
+    end: 873
+    year: 2011
+    doi: "10.1016/j.ecolind.2010.11.005"
+  - type: article
+    title: "A primer of acoustic analysis for landscape ecologists"
+    authors:
+      - family-names: "Villanueva-Rivera"
+        given-names: "Luis J."
+      - family-names: "Pijanowski"
+        given-names: "Bryan C."
+      - family-names: "Doucette"
+        given-names: "Jarrod"
+      - family-names: "Pekin"
+        given-names: "Bryan"
+    journal: "Landscape Ecology"
+    volume: 26
+    issue: 9
+    start: 1233
+    end: 1246
+    year: 2011
+    doi: "10.1007/s10980-011-9636-9"
+  - type: article
+    title: "Multi-trophic invasion resistance in Hawaii: Bioacoustics, field surveys, and airborne remote sensing"
+    authors:
+      - family-names: "Boelman"
+        given-names: "Natalie T."
+      - family-names: "Asner"
+        given-names: "Gregory P."
+      - family-names: "Hart"
+        given-names: "Patrick J."
+      - family-names: "Martin"
+        given-names: "Roberta E."
+    journal: "Ecological Applications"
+    volume: 17
+    issue: 8
+    start: 2137
+    end: 2144
+    year: 2007
+    doi: "10.1890/07-0004.1"
+  - type: article
+    title: "The Remote Environmental Assessment Laboratory's Acoustic Library: An archive for studying soundscape ecology"
+    authors:
+      - family-names: "Kasten"
+        given-names: "Eric P."
+      - family-names: "Gage"
+        given-names: "Stuart H."
+      - family-names: "Fox"
+        given-names: "Jordan"
+      - family-names: "Joo"
+        given-names: "Wooyeong"
+    journal: "Ecological Informatics"
+    volume: 12
+    start: 50
+    end: 67
+    year: 2012
+    doi: "10.1016/j.ecoinf.2012.08.001"
+  - type: conference-paper
+    title: "The Watkins Marine Mammal Sound Database: An online, freely accessible resource"
+    authors:
+      - family-names: "Sayigh"
+        given-names: "Laela"
+      - family-names: "Daher"
+        given-names: "Mary Ann"
+      - family-names: "Allen"
+        given-names: "Jason"
+      - family-names: "Gordon"
+        given-names: "H."
+      - family-names: "Joyce"
+        given-names: "K."
+      - family-names: "Stuhlmann"
+        given-names: "C."
+      - family-names: "Tyack"
+        given-names: "Peter"
+    collection-title: "Proceedings of Meetings on Acoustics"
+    volume: 27
+    issue: 1
+    start: 40013
+    year: 2016
+    doi: "10.1121/2.0000358"
+    url: "https://cis.whoi.edu/science/B/whalesounds/index.cfm"
+  - type: dataset
+    title: "Passive Acoustic Data Collection"
+    authors:
+      - name: "NOAA National Centers for Environmental Information"
+    year: 2017
+    publisher:
+      name: "NOAA National Centers for Environmental Information"
+    doi: "10.25921/PF0H-SQ72"
+    url: "https://www.ncei.noaa.gov/maps/passive-acoustic-data/"
+  - type: dataset
+    title: "SanctSound Raw Passive Acoustic Data"
+    authors:
+      - name: "NOAA Office of National Marine Sanctuaries"
+      - name: "U.S. Navy"
+    year: 2020
+    publisher:
+      name: "NOAA National Centers for Environmental Information"
+    doi: "10.25921/saca-sp25"
+  - type: conference-paper
+    title: "Deep Residual Learning for Image Recognition"
+    authors:
+      - family-names: "He"
+        given-names: "Kaiming"
+      - family-names: "Zhang"
+        given-names: "Xiangyu"
+      - family-names: "Ren"
+        given-names: "Shaoqing"
+      - family-names: "Sun"
+        given-names: "Jian"
+    collection-title: "Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR)"
+    start: 770
+    end: 778
+    year: 2016
+    doi: "10.1109/CVPR.2016.90"
+  - type: conference-paper
+    title: "A ConvNet for the 2020s"
+    authors:
+      - family-names: "Liu"
+        given-names: "Zhuang"
+      - family-names: "Mao"
+        given-names: "Hanzi"
+      - family-names: "Wu"
+        given-names: "Chao-Yuan"
+      - family-names: "Feichtenhofer"
+        given-names: "Christoph"
+      - family-names: "Darrell"
+        given-names: "Trevor"
+      - family-names: "Xie"
+        given-names: "Saining"
+    collection-title: "Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)"
+    start: 11966
+    end: 11976
+    year: 2022
+    doi: "10.1109/CVPR52688.2022.01167"
+  - type: conference-paper
+    title: "EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks"
+    authors:
+      - family-names: "Tan"
+        given-names: "Mingxing"
+      - family-names: "Le"
+        given-names: "Quoc V."
+    collection-title: "Proceedings of the 36th International Conference on Machine Learning (ICML), PMLR 97"
+    start: 6105
+    end: 6114
+    year: 2019
+    url: "https://proceedings.mlr.press/v97/tan19a.html"
+  - type: conference-paper
+    title: "Searching for MobileNetV3"
+    authors:
+      - family-names: "Howard"
+        given-names: "Andrew"
+    collection-title: "Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV)"
+    start: 1314
+    end: 1324
+    year: 2019
+    doi: "10.1109/ICCV.2019.00140"
+  - type: conference-paper
+    title: "ByteTrack: Multi-Object Tracking by Associating Every Detection Box"
+    authors:
+      - family-names: "Zhang"
+        given-names: "Yifu"
+    collection-title: "Computer Vision - ECCV 2022, Lecture Notes in Computer Science 13682"
+    start: 1
+    end: 21
+    year: 2022
+    doi: "10.1007/978-3-031-20047-2_1"
+  - type: conference-paper
     title: "PyTorch: An Imperative Style, High-Performance Deep Learning Library"
     authors:
       - family-names: "Paszke"
         given-names: "Adam"
+    collection-title: "Advances in Neural Information Processing Systems (NeurIPS)"
+    start: 8024
+    end: 8035
     year: 2019
-    url: "https://pytorch.org/"
+    doi: "10.48550/arXiv.1912.01703"
     notes: "CNN training for the acoustic classifier and active-learning rounds."
+  - type: conference-paper
+    title: "librosa: Audio and Music Signal Analysis in Python"
+    authors:
+      - family-names: "McFee"
+        given-names: "Brian"
+    collection-title: "Proceedings of the 14th Python in Science Conference (SciPy)"
+    start: 18
+    end: 24
+    year: 2015
+    doi: "10.25080/Majora-7b98e3ed-003"

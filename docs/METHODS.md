@@ -54,8 +54,12 @@ L_p = 20 * log10(V_rms) - S + 10 * log10(B)      [dB re 1 µPa]
 
 where `B` is the analysis bandwidth in Hz when a power spectral density is
 integrated. Power is integrated in linear units and converted to dB only at the
-end. A user-supplied broadband offset (default `165 dB`) shifts uncalibrated
-recordings; the value is recorded in the run manifest.
+end. Sensitivity follows the underwater convention `dB re 1 V/µPa`, so a
+SoundTrap ST300/ST600 at `-176 dB` or an HARP at `-168 dB` is entered as a
+negative number. The default is the signed value `-165 dBV`; a user-supplied
+broadband offset shifts uncalibrated recordings, and the value is recorded in
+the run manifest. `biosuite validate` confirms this arithmetic against known
+RMS pressures of 0.01, 0.1 and 1.0 Pa.
 
 Implementation: `calibrate_spl_db`, `compute_third_octave_bands` and
 `compute_decidecade_bands` in `bioacoustics/pam_suite.py`; decidecade bands in
@@ -73,10 +77,13 @@ For a two-element array with spacing `d` and sound speed `c`, a source at angle
 ```
 
 `τ` is estimated from the cross-correlation peak of the two channels in a
-window around each detected click. Bearings are reported in degrees from
-broadside (0–180°); a negative delay mirrors the bearing. Default spacing
-`mic_spacing_m = 0.5` and `c = 1500 m/s`; both are editable and recorded in the
-run manifest.
+window around each detected click, with `τ = t_0 - t_1`, so a positive `τ`
+means channel 0 receives the wave later than channel 1. Bearings are reported in
+degrees from broadside (0–180°); a negative delay mirrors the bearing. A
+two-element array cannot separate `θ` from `180° - θ`, so the reported angle is
+the `asin`-equivalent value; use three or more elements to resolve the side.
+Default spacing `mic_spacing_m = 0.5` and `c = 1500 m/s`; both are editable and
+recorded in the run manifest.
 
 Implementation: `estimate_tdoa_bearing` and
 `compute_click_bearings_and_snapshots` in `bioacoustics/pam_suite.py`.
@@ -134,7 +141,8 @@ PAMGuard preset and recorded in the run manifest.
 Implementation: `detect_dolphin_clicks` in `bioacoustics/dolphin.py`; the band
 rule is applied by `_apply_click_classifier_rule` in `bioacoustics/api.py`.
 
-Citation: `kandia2006tkeo`.
+Citation: `kaiser1990tkeo` (the energy operator), `kandia2006tkeo` (click
+detection with the operator).
 
 ## 6. Whistle contours, DTW and GPL events
 
@@ -160,7 +168,9 @@ Implementation: `extract_whistle_contours`, `cluster_signature_whistles` and
 `detect_gpl_events` in `bioacoustics/dolphin.py` and
 `bioacoustics/pam_suite.py`.
 
-Citations: `helble2012gpl`, `gillespie2008pamguard`, `gillespie2009pamguard`.
+Citations: `roch2011whistle` (ROCCA-style contour extraction and metrics),
+`helble2012gpl`, `gillespie2008pamguard`, `gillespie2009pamguard`,
+`gillespie2026pamguard`.
 
 ## 7. Praat acoustic forensics
 
@@ -177,7 +187,8 @@ Implementation: `extract_praat_features` and `export_praat_textgrid` in
 `bioacoustics/praat.py`. The TextGrid export is a standard `ooTextFile`
 IntervalTier and can be read back with **File → Import Annotations**.
 
-Citations: `praat`, `jadoul2018parselmouth`.
+Citations: `boersma1993f0` (pitch and harmonics-to-noise method), `praat`,
+`jadoul2018parselmouth`.
 
 ## 8. Ecological soundscape indices
 
@@ -256,4 +267,28 @@ real-world detector evaluation. Recordings are not redistributed with this
 repository; download them from the provider and keep the Raven Pro ground truth
 separate.
 
-Citation: `sayigh2016watkins`.
+For long deployments, the NOAA NCEI Passive Acoustic Data Collection and the
+SanctSound archive provide calibrated hydrophone recordings with documented
+sample rates and instrument metadata.
+
+Citations: `sayigh2016watkins`, `noaa2017pad`, `noaa2020sanctsound`.
+
+## 11. Physical validation proof
+
+`biosuite validate` re-derives known answers from synthetic signals and fails if
+a tolerance is exceeded:
+
+| Check | Signal | Tolerance |
+| :--- | :--- | :--- |
+| SPL calibration | 0.01, 0.1, 1.0 Pa RMS at `-165.0 dBV` | 0.05 dB |
+| Ultrasonic Nyquist | 40 kHz at 96 kHz, 85 kHz at 192 kHz | 50 Hz |
+| Stereo TDOA bearing | 30°, 60°, 90°, 135° delays | 2.0° |
+| Click timing | 50 ms search train, 6 ms buzz | 1.0 ms |
+| Praat harmonic F0 | 250 Hz harmonic series | 1.0 Hz |
+| Deployment throughput | 6 × 30 s at 96 kHz | real-time factor and memory |
+
+The same command with `--real-dir` runs the full pipeline on user-supplied
+recordings and reports physical sanity checks. It is a correctness test, not a
+field performance claim.
+
+Implementation: `bioacoustics/validation.py`.

@@ -175,7 +175,7 @@ Keyboard shortcuts in the workstation: **← / →** step through the selected i
 | Document | What it contains |
 | :--- | :--- |
 | [docs/METHODS.md](docs/METHODS.md) | Equations, units, default parameters, module paths and citations for every measurement |
-| [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md) | Examiner guide: environment, benchmarks, real-data evaluation and bundle verification |
+| [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md) | Examiner guide: environment, validation proof, public dataset download, real-data evaluation and bundle verification |
 | [docs/REFERENCES.bib](docs/REFERENCES.bib) | BibTeX library for every reference used by the project |
 | [CITATION.cff](CITATION.cff) | Software citation metadata and upstream references |
 | [CHANGELOG.md](CHANGELOG.md) | Release history from v1.0 to v1.2 |
@@ -201,6 +201,20 @@ The offline synthetic benchmark is run with:
 ```bash
 biosuite benchmark
 ```
+
+The physical validation proof checks calibration, ultrasonic Nyquist integrity, TDOA bearings, click and buzz timing and Praat F0 against known answers, and measures deployment throughput and memory:
+
+```bash
+biosuite validate --output-dir benchmarks
+```
+
+It writes [`benchmarks/validation_proof.md`](benchmarks/validation_proof.md) and `.tex`. To validate real recordings and, optionally, Raven Pro ground truth:
+
+```bash
+biosuite validate --real-dir path/to/recordings --gt-dir path/to/raven_tables
+```
+
+This writes `benchmarks/real_validation.md`, `real_validation.tex`, 300 DPI diagnostic spectrograms and a `run_manifest.json` with the SHA-256 hash of every input file. See [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md) for public dataset links and attribution.
 
 By default it uses deterministic 96 kHz mixed click/buzz/whistle scenes at 20, 10, 5, 0, and -5 dB SNR, writing JSON, Markdown, and LaTeX tables to `benchmarks/`. For a real dataset and Raven Pro TSV:
 
@@ -289,6 +303,10 @@ biosuite train --taxon marine_cetacean --epochs 15
 biosuite benchmark
 biosuite benchmark --mode real --input-dir recordings --ground-truth selections.txt
 
+# Physical validation proof, then real-data validation with Raven ground truth
+biosuite validate --output-dir benchmarks
+biosuite validate --real-dir recordings --gt-dir raven_tables
+
 # Package standalone Windows Server & Desktop .exe bundles
 python build_exe.py --mode both
 ```
@@ -325,6 +343,7 @@ Bioacoustics-Suite/
 │   ├── learning.py      # Deterministic grouped splits, few-shot embeddings, and thesis metrics
 │   ├── manifest.py      # SHA-256 reproducibility sidecars for exports and model checkpoints
 │   ├── benchmark.py     # Raven-grounded real benchmark and offline synthetic SNR harness
+│   ├── validation.py    # Physical validation proof, real-data sanity checks and diagnostics
 │   ├── multimodal/      # Optional video sync, YOLO/ByteTrack tracking, and behavior interfaces
 │   ├── cli/             # Unified biosuite CLI and importable compatibility modules
 │   ├── universal_ml.py  # Photo ID CNN, HuggingFace Hub streaming, ZIP ingest & Tabular/Behavior ML
@@ -381,16 +400,17 @@ you rely on as well; the mapping is in [docs/METHODS.md](docs/METHODS.md).
 
 The scientific basis of this project comes from published tools and methods:
 
-- **Triton / LTSA** — Wiggins & Hildebrand (2007); Wiggins, Roch & Hildebrand (2010).
-- **PAMGuard** — Gillespie et al. (2008); Gillespie & Mellinger (2009).
-- **Raven Pro** — K. Lisa Yang Center for Conservation Bioacoustics, Cornell Lab of Ornithology (2024).
-- **OSmOSE APLOSE** — Keribin, Morin & Vovard / Project OSmOSE (2024).
-- **Praat & Parselmouth** — Boersma & Weenink; Jadoul, Thompson & de Boer (2018).
-- **TKEO click detection** — Kandia & Stylianou (2006).
-- **Generalised power-law detector** — Helble et al. (2012).
+- **Triton / LTSA** — Wiggins & Hildebrand (2007), doi:10.1109/UT.2007.370760; Wiggins, Roch & Hildebrand (2010), doi:10.1121/1.3508074. Official pages: [cetus.ucsd.edu](https://www.cetus.ucsd.edu/technologies_triton.html) and [Triton on GitHub](https://github.com/MarineBioAcousticsRC/Triton).
+- **PAMGuard** — Gillespie et al. (2008), *Proc. Inst. Acoust.* 30(5), 54–62; Gillespie & Mellinger (2009), doi:10.1121/1.4808713; Gillespie, Macaulay, Oswald & Roch (2026), doi:10.1121/10.0042245. Official site: [pamguard.org](https://www.pamguard.org/).
+- **Raven Pro** — K. Lisa Yang Center for Conservation Bioacoustics, Cornell Lab of Ornithology (Version 1.6.5), [ravensoundsoftware.com](https://www.ravensoundsoftware.com/); Charif, Waack & Strickman (2010), *Raven Pro 1.4 User's Manual*.
+- **OSmOSE APLOSE** — Keribin, Morin & Vovard (ENSTA, Lab-STICC UMR CNRS 6285), [APLOSE on GitHub](https://github.com/Project-OSmOSE/APLOSE).
+- **Praat & Parselmouth** — Boersma (1993); Boersma & Weenink, [praat.org](https://praat.org); Jadoul, Thompson & de Boer (2018), doi:10.1016/j.wocn.2018.07.001.
+- **TKEO click detection** — Kaiser (1990), doi:10.1109/ICASSP.1990.115702; Kandia & Stylianou (2006), doi:10.1016/j.apacoust.2006.05.007.
+- **Whistle contours** — Roch et al. (2011), doi:10.1121/1.3624821.
+- **Generalised power-law detector** — Helble et al. (2012), doi:10.1121/1.3685790.
 - **Soundscape indices** — Pieretti, Farina & Morri (2011); Villanueva-Rivera et al. (2011); Boelman et al. (2007); Kasten et al. (2012).
-- **Reference dataset** — Sayigh et al. (2016), Watkins Marine Mammal Sound Database.
-- **Deep learning and audio** — He et al. (2016); Liu et al. (2022); Tan & Le (2019); Howard et al. (2019); Zhang et al. (2022); Paszke et al. (2019); McFee et al. (2015).
+- **Reference datasets** — Sayigh et al. (2016), Watkins Marine Mammal Sound Database, [cis.whoi.edu](https://cis.whoi.edu/science/B/whalesounds/index.cfm) (Woods Hole Oceanographic Institution and New Bedford Whaling Museum, [whalingmuseum.org](https://www.whalingmuseum.org/)); NOAA NCEI Passive Acoustic Data Collection, doi:10.25921/PF0H-SQ72; SanctSound Raw Passive Acoustic Data, doi:10.25921/saca-sp25.
+- **Deep learning and audio** — He et al. (2016), doi:10.1109/CVPR.2016.90; Liu et al. (2022), doi:10.1109/CVPR52688.2022.01167; Tan & Le (2019), PMLR 97, 6105–6114; Howard et al. (2019), doi:10.1109/ICCV.2019.00140; Zhang et al. (2022), doi:10.1007/978-3-031-20047-2_1; Paszke et al. (2019), doi:10.48550/arXiv.1912.01703; McFee et al. (2015), doi:10.25080/Majora-7b98e3ed-003.
 
 Full entries with DOIs are in [docs/REFERENCES.bib](docs/REFERENCES.bib). Thanks
 to the maintainers of Triton, PAMGuard, Raven Pro, APLOSE, Praat, Parselmouth,

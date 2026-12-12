@@ -112,6 +112,28 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="Hydrophone sensitivity in dB re 1 uPa (for the run manifest)",
     )
 
+    validate_parser = commands.add_parser(
+        "validate",
+        help="Run the physical validation proof and optional real-data validation",
+    )
+    validate_parser.add_argument("--output-dir", default="benchmarks")
+    validate_parser.add_argument(
+        "--real-dir",
+        default=None,
+        help="Folder of real .wav/.flac recordings to validate",
+    )
+    validate_parser.add_argument(
+        "--gt-dir",
+        default=None,
+        help="Folder of Raven Pro .txt selection tables used as ground truth",
+    )
+    validate_parser.add_argument(
+        "--max-seconds",
+        type=float,
+        default=60.0,
+        help="Analysis window per real recording (default: 60 s)",
+    )
+
     package_parser = commands.add_parser("build-exe", help=argparse.SUPPRESS)
     package_parser.add_argument("--mode", choices=["desktop", "server", "both"], default="both")
     package_parser.add_argument("--onefile", action="store_true")
@@ -242,6 +264,44 @@ def main(argv: Sequence[str] | None = None) -> None:
                 indent=2,
             )
         )
+    elif args.command == "validate":
+        from ..validation import run_real_validation, run_validation_proof
+
+        proof = run_validation_proof(args.output_dir)
+        payload: dict = {
+            "all_passed": proof["all_passed"],
+            "checks": [
+                {
+                    "id": check["id"],
+                    "passed": check["passed"],
+                    "worst_abs_error": check["worst_abs_error"],
+                    "tolerance": check["tolerance"],
+                    "unit": check["unit"],
+                }
+                for check in proof["checks"]
+            ],
+            "outputs": proof["outputs"],
+        }
+        if args.real_dir:
+            real = run_real_validation(
+                args.real_dir,
+                args.output_dir,
+                gt_dir=args.gt_dir,
+                max_seconds=args.max_seconds,
+            )
+            payload["real_validation"] = {
+                "file_count": len(real["files"]),
+                "figures": real["outputs"]["figures"],
+                "ground_truth": None
+                if real["ground_truth"] is None
+                else {
+                    "precision": real["ground_truth"]["precision"],
+                    "recall": real["ground_truth"]["recall"],
+                    "f1": real["ground_truth"]["f1"],
+                },
+                "outputs": real["outputs"],
+            }
+        print(json.dumps(payload, indent=2, default=str))
     elif args.command == "build-exe":
         from importlib import import_module
 
