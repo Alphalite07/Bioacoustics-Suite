@@ -89,6 +89,29 @@ def main(argv: Sequence[str] | None = None) -> None:
     benchmark_parser.add_argument("--chunk-seconds", type=float, default=30.0)
     benchmark_parser.add_argument("--chunk-overlap-seconds", type=float, default=0.25)
 
+    analyze_parser = commands.add_parser(
+        "analyze",
+        help="Headless batch analysis of a folder of WAV/FLAC recordings",
+    )
+    analyze_parser.add_argument("input_dir", help="Folder with .wav/.flac recordings")
+    analyze_parser.add_argument(
+        "--output-dir",
+        required=True,
+        help="Folder for Raven tables, CSV, LaTeX table and run manifest",
+    )
+    analyze_parser.add_argument(
+        "--max-seconds",
+        type=float,
+        default=None,
+        help="Analyze only the first N seconds of each file (default: whole file)",
+    )
+    analyze_parser.add_argument(
+        "--sensitivity-dbv",
+        type=float,
+        default=None,
+        help="Hydrophone sensitivity in dB re 1 uPa (for the run manifest)",
+    )
+
     package_parser = commands.add_parser("build-exe", help=argparse.SUPPRESS)
     package_parser.add_argument("--mode", choices=["desktop", "server", "both"], default="both")
     package_parser.add_argument("--onefile", action="store_true")
@@ -199,6 +222,26 @@ def main(argv: Sequence[str] | None = None) -> None:
         if args.ground_truth:
             benchmark_args.extend(["--ground-truth", args.ground_truth])
         benchmark_main(benchmark_args)
+    elif args.command == "analyze":
+        from ..deployment import analyze_folder
+
+        summary = analyze_folder(
+            args.input_dir,
+            args.output_dir,
+            max_seconds=args.max_seconds,
+            sensitivity_dbv=args.sensitivity_dbv,
+        )
+        print(
+            json.dumps(
+                {
+                    "output_dir": summary["output_dir"],
+                    "file_count": summary["totals"]["file_count"],
+                    "totals": summary["totals"],
+                    "outputs": summary["outputs"],
+                },
+                indent=2,
+            )
+        )
     elif args.command == "build-exe":
         from importlib import import_module
 

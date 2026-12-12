@@ -365,6 +365,7 @@
 .wk-input:focus { border-color: var(--wk-accent); }
 
 .wk-number { display: inline-flex; align-items: center; gap: 2px; }
+.wk-inline { display: inline-flex; align-items: center; gap: 4px; }
 .wk-suffix, .wk-hint, .wk-value { color: var(--wk-muted); font-size: 9.5px; }
 .wk-hint-inline { color: var(--wk-muted); font-size: 9.5px; margin-left: auto; }
 

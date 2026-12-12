@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import subprocess
 import sys
@@ -47,8 +48,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--collect-all",
         "soundfile",
         "--collect-all",
-        "webview",
-        "--collect-all",
         "torchvision",
         "--collect-data",
         "ultralytics",
@@ -66,11 +65,31 @@ def main(argv: Sequence[str] | None = None) -> None:
         "uvicorn.lifespan.on",
     ]
 
+    # The desktop build loads pywebview through pythonnet/clr_loader. PyInstaller does
+    # not follow those imports on its own, so collect the whole packages and pin the
+    # desktop entry module; otherwise the .exe raises "No module named 'webview'" at start.
+    desktop_flags: list[str] = []
+    for package in ("webview", "pythonnet", "clr_loader"):
+        if importlib.util.find_spec(package) is None:
+            print(f"Warning: {package} is not installed; skipping --collect-all {package}.")
+            continue
+        desktop_flags.extend(["--collect-all", package])
+    desktop_flags.extend(
+        [
+            "--hidden-import",
+            "bioacoustics.cli.desktop",
+            "--hidden-import",
+            "webview.platforms.edgechromium",
+        ]
+    )
+
     targets: list[tuple[str, str, list[str]]] = []
     if args.mode in ("server", "both"):
         targets.append(("BioacousticsSuite_Server", "server.py", []))
     if args.mode in ("desktop", "both"):
-        targets.append(("BioacousticsSuite_Desktop", "launch_desktop.py", ["--windowed"]))
+        targets.append(
+            ("BioacousticsSuite_Desktop", "launch_desktop.py", ["--windowed", *desktop_flags])
+        )
 
     for name, entry, extra in targets:
         cmd = [sys.executable, "-m", "PyInstaller", "--name", name, *common_flags, *extra, entry]

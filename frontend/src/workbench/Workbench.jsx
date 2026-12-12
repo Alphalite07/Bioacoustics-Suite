@@ -127,7 +127,7 @@ export default function Workbench() {
     thresholdSigma: 6, minIciMs: 2, tave: 5, dfreq: 200,
     whistleMinHz: 2000, whistleMaxHz: 30000, gplNu: 2.5,
     minPitch: 80, maxPitch: 1800, backbone: 'resnet18', seed: 42,
-    sensitivity: 165, highpassHz: 5000, retrainMode: 'probe', epochs: 1,
+    sensitivity: -165, highpassHz: 5000, retrainMode: 'probe', epochs: 1,
   })
   const [selections, setSelections] = useState([])
   const [activeSelection, setActiveSelection] = useState(-1)

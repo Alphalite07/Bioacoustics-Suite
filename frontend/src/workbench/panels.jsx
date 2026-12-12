@@ -230,6 +230,33 @@ export function SelectionTable({
   )
 }
 
+export const HYDROPHONE_PRESETS = [
+  { id: 'uncalibrated', label: 'Uncalibrated (0 dB)', sensitivity: 0 },
+  { id: 'soundtrap', label: 'SoundTrap ST300/ST600 (-176 dB)', sensitivity: -176 },
+  { id: 'harp', label: 'HARP (-168 dB)', sensitivity: -168 },
+  { id: 'c57', label: 'C57 Hydrophone (-165 dB)', sensitivity: -165 },
+  { id: 'custom', label: 'Custom', sensitivity: null },
+]
+
+export function HydrophonePresetField({ value, onChange }) {
+  const match = HYDROPHONE_PRESETS.find((preset) => preset.sensitivity !== null && preset.sensitivity === value)
+  const selected = match ? match.id : 'custom'
+  return (
+    <span className="wk-inline">
+      <SelectField
+        value={selected}
+        onChange={(id) => {
+          const preset = HYDROPHONE_PRESETS.find((item) => item.id === id)
+          if (preset && preset.sensitivity !== null) onChange(preset.sensitivity)
+        }}
+        options={HYDROPHONE_PRESETS.map((preset) => ({ value: preset.id, label: preset.label }))}
+        width={188}
+      />
+      <NumberField value={value} onChange={onChange} suffix="dB re 1 µPa" width={60} />
+    </span>
+  )
+}
+
 export const PAMGUARD_MODULES = [
   { id: 'acquisition', label: 'Sound Acquisition / Deployment', detail: '96–500 kHz native stream, hydrophone calibration', params: ['sampleRate', 'sensitivity', 'channels'] },
   { id: 'fft', label: 'FFT & Conditioning (HPF / Noise Sub)', detail: 'Hann window, DC removal, spectral subtraction', params: ['fftSize', 'highpassHz', 'noiseSub'] },
@@ -286,7 +313,10 @@ export function ModuleInspector({ module, settings, onChange }) {
           <span className="wk-mono wk-readout">{settings.sampleRate ? `${(settings.sampleRate / 1000).toFixed(3)} kHz` : '—'}</span>
         </Field>
         <Field label="Hydrophone sensitivity">
-          <NumberField value={settings.sensitivity} onChange={(value) => onChange({ sensitivity: value })} suffix="dB re 1 µPa" width={74} />
+          <HydrophonePresetField
+            value={settings.sensitivity}
+            onChange={(value) => onChange({ sensitivity: value })}
+          />
         </Field>
         <Field label="Channel">
           <SelectField value={settingChannel(settings)} onChange={(value) => onChange({ channelMode: value })} options={settings.channelOptions} />
