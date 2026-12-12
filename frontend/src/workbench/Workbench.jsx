@@ -16,6 +16,7 @@ import {
   TritonWorkspace,
 } from './workspaces'
 import { Field, NumberField, Slider, ToolButton } from './panels'
+import { KEY_REFERENCES, PROJECT_BIBTEX, PROJECT_LICENSE, PROJECT_VERSION } from './citations'
 
 export const PRESETS = [
   { id: 'raven', label: 'Raven Pro', hint: 'Waveform + spectrogram + selection table' },
@@ -168,6 +169,8 @@ export default function Workbench() {
   const [videoOffset, setVideoOffset] = useState(0)
   const [projectDialog, setProjectDialog] = useState(null)
   const [helpOpen, setHelpOpen] = useState(false)
+  const [aboutOpen, setAboutOpen] = useState(false)
+  const [bibtexCopied, setBibtexCopied] = useState(false)
   const [indices, setIndices] = useState(null)
   const [indicesBusy, setIndicesBusy] = useState(false)
   const [summary, setSummary] = useState(null)
@@ -1054,6 +1057,16 @@ export default function Workbench() {
     return `/api/project-analyses/${analysisJobId}/${kind}`
   }, [analysisJobId, analysisKind])
 
+  const copyBibtex = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(PROJECT_BIBTEX)
+      setBibtexCopied(true)
+      window.setTimeout(() => setBibtexCopied(false), 2000)
+    } catch {
+      setStatus('Copy failed. Open docs/REFERENCES.bib instead.')
+    }
+  }, [])
+
   const resetDisplay = useCallback(() => {
     setSpec({ brightness: 0, contrast: 1, floorDb: -110, ceilingDb: -20 })
     setView((current) => ({
@@ -1363,6 +1376,9 @@ export default function Workbench() {
                       <button type="button" className="wk-menu-item" onClick={() => { setHelpOpen(true); setOpenMenu(null) }}>
                         Keyboard shortcuts…
                       </button>
+                      <button type="button" className="wk-menu-item" onClick={() => { setAboutOpen(true); setOpenMenu(null) }}>
+                        About &amp; Citations…
+                      </button>
                       <div className="wk-menu-note">Space play · A accept · R reject · E relabel</div>
                       <div className="wk-menu-note">Mouse wheel zooms, Shift+wheel zooms frequency.</div>
                       <div className="wk-menu-note">Shift-drag on the LTSA draws a viewport.</div>
@@ -1477,6 +1493,40 @@ export default function Workbench() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {aboutOpen && (
+        <div className="wk-modal-backdrop" onClick={() => setAboutOpen(false)}>
+          <div className="wk-modal wk-about" onClick={(event) => event.stopPropagation()}>
+            <div className="wk-panel-head">
+              <span className="wk-panel-title">About &amp; Citations · Bioacoustics Suite {PROJECT_VERSION}</span>
+              <button type="button" className="wk-tool" onClick={() => setAboutOpen(false)}>Close</button>
+            </div>
+            <div className="wk-inspector-body">
+              <p className="wk-note">
+                Marine and ultrasonic passive acoustic monitoring workbench. Released under the
+                {' '}{PROJECT_LICENSE} license. Academic references below are verified; the full
+                library lives in <code>docs/REFERENCES.bib</code> and the citation metadata in
+                {' '}<code>CITATION.cff</code>.
+              </p>
+              <div className="wk-label">Key scientific references</div>
+              <ul className="wk-about-refs">
+                {KEY_REFERENCES.map((reference) => (
+                  <li key={reference.id}>{reference.text}</li>
+                ))}
+              </ul>
+              <div className="wk-modal-actions">
+                <a className="wk-tool" href="https://github.com/Alphalite07/Bioacoustics-Suite"
+                  target="_blank" rel="noreferrer">Repository</a>
+                <a className="wk-tool" href="https://github.com/Alphalite07/Bioacoustics-Suite/blob/main/docs/METHODS.md"
+                  target="_blank" rel="noreferrer">Methods</a>
+                <ToolButton variant="primary" onClick={copyBibtex}>
+                  {bibtexCopied ? 'Copied ✓' : 'Copy BibTeX'}
+                </ToolButton>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -903,6 +903,9 @@
 .wk-modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
 
 .wk-shortcuts { width: min(560px, 94vw); }
+.wk-about { width: min(760px, 94vw); max-height: 82vh; overflow-y: auto; }
+.wk-about-refs { margin: 4px 0 8px; padding-left: 18px; font-size: 11px; line-height: 1.55; }
+.wk-about-refs li { margin-bottom: 4px; }
 .wk-shortcut-table { width: 100%; border-collapse: collapse; font-size: 11px; }
 .wk-shortcut-table td { padding: 5px 8px; border-bottom: 1px solid var(--wk-border-soft); }
 .wk-shortcut-table td:first-child { width: 110px; }
