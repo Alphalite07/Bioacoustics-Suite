@@ -1,6 +1,6 @@
 # Physical and DSP validation proof
 
-Bioacoustics Suite v1.2.0 — generated 2026-12-12T20:59:30.257414+00:00.
+Bioacoustics Suite v1.2.0 — generated 2026-12-12T21:15:37.487806+00:00.
 
 Overall result: **PASS** (6/6 checks within tolerance).
 
@@ -20,8 +20,8 @@ Overall result: **PASS** (6/6 checks within tolerance).
 | Praat harmonic ground truth | 250 Hz harmonic series | 250.000 | 250.000 | 0.0000 | 1.000 Hz | pass |
 | Deployment scalability and memory | files analyzed | 6 | 6 | 0 | n/a | pass |
 | Deployment scalability and memory | audio processed (s) | 180.000 | 180.000 | 0.0000 | n/a | pass |
-| Deployment scalability and memory | wall-clock runtime (s) | n/a | 4.612 | n/a | n/a | pass |
-| Deployment scalability and memory | real-time factor (audio / runtime) | n/a | 39.027 | n/a | n/a | pass |
+| Deployment scalability and memory | wall-clock runtime (s) | n/a | 5.019 | n/a | n/a | pass |
+| Deployment scalability and memory | real-time factor (audio / runtime) | n/a | 35.867 | n/a | n/a | pass |
 | Deployment scalability and memory | peak traced memory (MB) | n/a | 122.440 | n/a | n/a | pass |
 | Deployment scalability and memory | clicks detected | n/a | 1452 | n/a | n/a | pass |
 
@@ -38,7 +38,7 @@ Overall result: **PASS** (6/6 checks within tolerance).
 
 ## Deployment throughput
 
-- Real-time factor: **39.027x** (audio seconds divided by wall-clock seconds).
+- Real-time factor: **35.867x** (audio seconds divided by wall-clock seconds).
 - Peak traced memory: **122.44 MB**.
 - Measured inside the process with `tracemalloc`, so the runtime is slightly pessimistic; compare runs on the same machine only.
 

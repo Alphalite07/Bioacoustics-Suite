@@ -1,0 +1,49 @@
+{
+  "app_version": "1.2.0",
+  "created_at_utc": "2026-12-12T21:16:19.173756+00:00",
+  "figures": [
+    "real_spectrogram_sanctsound_hi01_01_20181115T000002Z.png",
+    "real_spectrogram_sanctsound_hi01_01_20181115T003002Z.png",
+    "real_spectrogram_sanctsound_pm01_01_200331103927.png",
+    "real_spectrogram_sanctsound_pm01_01_200331110927.png"
+  ],
+  "files": [
+    {
+      "analyzed_sec": 60.0,
+      "duration_sec": 900.02,
+      "filename": "sanctsound_hi01_01_20181115T000002Z.flac",
+      "sample_rate": 96000,
+      "sha256": "506e4519cb0e06656e634b51ea6c60c205bf67dbf53677ba16d083dc3aa7fac0"
+    },
+    {
+      "analyzed_sec": 60.0,
+      "duration_sec": 900.023,
+      "filename": "sanctsound_hi01_01_20181115T003002Z.flac",
+      "sample_rate": 96000,
+      "sha256": "9bf93f67f2d2864b4ba1cf6be6d005332db5543cd5837cc4515841c21d5e5cfd"
+    },
+    {
+      "analyzed_sec": 60.0,
+      "duration_sec": 899.9643,
+      "filename": "sanctsound_pm01_01_200331103927.flac",
+      "sample_rate": 48000,
+      "sha256": "bad9f559d5b7b3df48c2a021d7f1efd7cc21b5e8daa037636a59dafaa7b463db"
+    },
+    {
+      "analyzed_sec": 60.0,
+      "duration_sec": 900.028,
+      "filename": "sanctsound_pm01_01_200331110927.flac",
+      "sample_rate": 48000,
+      "sha256": "b7c3a427013c9f6539e7ee1dc114e6d7a3ccc0e1d14877435dff4cc5c6ad13f2"
+    }
+  ],
+  "ground_truth_iou_threshold": null,
+  "max_seconds": 60.0,
+  "mode": "real_validation",
+  "outputs": {
+    "report_latex": "real_validation.tex",
+    "report_markdown": "real_validation.md"
+  },
+  "real_dir": "X:\\Git_Work\\Bioacoustics-Suite\\tmp_real_watkins",
+  "schema_version": 1
+}

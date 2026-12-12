@@ -38,6 +38,7 @@ behavior_data/*
 __pycache__/
 .pytest_cache/
 runs/
+tmp_real_*/
 extracted_clips/
 ai_images/
 praat_output/

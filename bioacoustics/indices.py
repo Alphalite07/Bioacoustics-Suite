@@ -58,50 +58,53 @@ def _band_power(magnitude: np.ndarray, freqs: np.ndarray) -> tuple[np.ndarray, n
     return freqs, power
 
 
-def acoustic_diversity_index(
-    freqs: np.ndarray, magnitude: np.ndarray, *, low_hz: float = 1000.0, high_hz: float = 11000.0,
-    bin_hz: float = 1000.0, threshold_db: float = -50.0,
-) -> float:
-    """ADI: Shannon entropy of the proportion of time each 1 kHz band is active."""
+def _band_power_shares(
+    freqs: np.ndarray, magnitude: np.ndarray, low_hz: float, high_hz: float, bin_hz: float
+) -> np.ndarray:
+    """Return the fraction of spectral power in each 1 kHz band."""
     _, power = _band_power(magnitude, freqs)
-    db = 10.0 * np.log10(power + 1e-18)
     edges = np.arange(low_hz, high_hz + bin_hz, bin_hz)
-    proportions = []
+    shares = []
     for start, end in zip(edges[:-1], edges[1:]):
         rows = _band_rows(freqs, start, end)
         if not rows.any():
             continue
-        active = float(np.mean(db[rows] > threshold_db))
-        proportions.append(active)
-    proportions = np.asarray(proportions, dtype=np.float64)
-    total = proportions.sum()
-    if total <= 0 or proportions.size < 2:
+        shares.append(float(np.sum(power[rows])))
+    values = np.asarray(shares, dtype=np.float64)
+    total = float(values.sum())
+    if values.size < 2 or total <= 0:
+        return np.asarray([], dtype=np.float64)
+    return values / total
+
+
+def acoustic_diversity_index(
+    freqs: np.ndarray, magnitude: np.ndarray, *, low_hz: float = 1000.0, high_hz: float = 11000.0,
+    bin_hz: float = 1000.0,
+) -> float:
+    """ADI: Shannon evenness of the spectral power share of each 1 kHz band.
+
+    Shares are computed from linear power, so the value does not depend on an
+    absolute dB reference or on the recording gain.
+    """
+    proportions = _band_power_shares(freqs, magnitude, low_hz, high_hz, bin_hz)
+    if proportions.size < 2:
         return 0.0
-    proportions = proportions / total
-    entropy = -np.sum(proportions * np.log10(proportions + 1e-18))
-    return float(entropy / np.log10(proportions.size))
+    entropy = -np.sum(proportions * np.log(proportions + 1e-18))
+    return float(np.clip(entropy / np.log(proportions.size), 0.0, 1.0))
 
 
 def acoustic_evenness_index(
     freqs: np.ndarray, magnitude: np.ndarray, *, low_hz: float = 1000.0, high_hz: float = 11000.0,
-    bin_hz: float = 1000.0, threshold_db: float = -50.0,
+    bin_hz: float = 1000.0,
 ) -> float:
-    """AEI: Gini evenness of active time across 1 kHz bands."""
-    _, power = _band_power(magnitude, freqs)
-    db = 10.0 * np.log10(power + 1e-18)
-    edges = np.arange(low_hz, high_hz + bin_hz, bin_hz)
-    values = []
-    for start, end in zip(edges[:-1], edges[1:]):
-        rows = _band_rows(freqs, start, end)
-        if rows.any():
-            values.append(float(np.mean(db[rows] > threshold_db)))
-    values = np.sort(np.asarray(values, dtype=np.float64))
+    """AEI: Gini evenness of the spectral power share of each 1 kHz band."""
+    values = np.sort(_band_power_shares(freqs, magnitude, low_hz, high_hz, bin_hz))
     count = values.size
     if count < 2 or values.sum() <= 0:
         return 0.0
     index = np.arange(1, count + 1)
     gini = (np.sum((2 * index - count - 1) * values)) / (count * values.sum())
-    return float(1.0 - gini)
+    return float(np.clip(1.0 - gini, 0.0, 1.0))
 
 
 def bioacoustic_index(

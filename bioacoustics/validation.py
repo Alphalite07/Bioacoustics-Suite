@@ -703,12 +703,15 @@ def _spectrogram_figure(
     stft = np.abs(librosa.stft(np.asarray(mono, dtype=np.float32), n_fft=n_fft, hop_length=hop, window="hann"))
     freqs = librosa.fft_frequencies(sr=sample_rate, n_fft=n_fft)
     times = librosa.frames_to_time(np.arange(stft.shape[1]), sr=sample_rate, hop_length=hop)
-    db = librosa.amplitude_to_db(stft, ref=np.max)
+    # Reference the display to a high percentile, not the single loudest bin, so one
+    # loud transient does not compress every other signal below the colour floor.
+    reference = float(np.percentile(stft, 99.9)) or float(np.max(stft)) or 1.0
+    db = 20.0 * np.log10(np.maximum(stft, 1e-20) / reference)
 
     figure, axis = plt.subplots(figsize=(10.0, 4.8))
-    mesh = axis.pcolormesh(times, freqs / 1000.0, db, shading="auto", cmap="magma", vmin=-80.0, vmax=0.0)
+    mesh = axis.pcolormesh(times, freqs / 1000.0, db, shading="auto", cmap="magma", vmin=-70.0, vmax=3.0)
     colourbar = figure.colorbar(mesh, ax=axis, pad=0.01)
-    colourbar.set_label("Magnitude (dB re max)")
+    colourbar.set_label("Magnitude (dB re 99.9th percentile)")
     for click in clicks[:400]:
         axis.axvline(float(click["time_sec"]), color="#7dd3fc", alpha=0.45, linewidth=0.5)
     for whistle in whistles:
@@ -810,12 +813,14 @@ def run_real_validation(
     for index, name in enumerate(names):
         path = os.path.join(real_dir, name)
         result = analyze_audio_file(path, max_seconds=max_seconds)
-        mono, sample_rate = sf.read(path, dtype="float32", always_2d=False)
-        array = np.asarray(mono, dtype=np.float32)
+        # Read only the analysis window so long deployment files stay bounded in memory.
+        info = sf.info(path)
+        sample_rate = int(info.samplerate)
+        frames = -1 if not max_seconds else max(1, int(float(max_seconds) * sample_rate))
+        data, _rate = sf.read(path, frames=frames, dtype="float32", always_2d=False)
+        array = np.asarray(data, dtype=np.float32)
         if array.ndim > 1:
             array = np.mean(array, axis=1)
-        if max_seconds:
-            array = array[: int(float(max_seconds) * sample_rate)]
         sanity = _audio_sanity(array, int(sample_rate))
         indices = compute_indices(array, int(sample_rate)) if array.size >= 1024 else {}
         entry = {
@@ -928,10 +933,10 @@ def real_validation_to_markdown(report: dict[str, Any]) -> str:
         "",
         "## Per-file detections and physical sanity",
         "",
-        "| File | Rate (kHz) | Duration (s) | Clicks | Buzzes | Whistles | GPL | "
+        "| File | Rate (kHz) | File length (s) | Analyzed (s) | Clicks | Buzzes | Whistles | GPL | "
         "ACI | ADI | AEI | BIO | NDSI | In-band energy | Median SNR (dB) |",
         "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | "
-        "---: | ---: |",
+        "---: | ---: | ---: |",
     ]
     for entry in report["files"]:
         sanity = entry["sanity"]
@@ -942,6 +947,7 @@ def real_validation_to_markdown(report: dict[str, Any]) -> str:
                     entry["filename"],
                     _fmt(entry["sample_rate"] / 1000.0, 1),
                     _fmt(entry["duration_sec"], 2),
+                    _fmt(entry["analyzed_sec"], 2),
                     _fmt(entry["click_count"]),
                     _fmt(entry["buzz_count"]),
                     _fmt(entry["whistle_count"]),
@@ -1023,9 +1029,12 @@ def real_validation_to_markdown(report: dict[str, Any]) -> str:
             "`run_manifest.json` in this folder records the SHA-256 hash, sample rate and duration "
             "of every input recording, plus the analysis window and the ground-truth threshold.",
             "",
-            "Real recordings are not redistributed with this repository. Cite the provider: "
-            "Watkins Marine Mammal Sound Database (Woods Hole Oceanographic Institution and New "
-            "Bedford Whaling Museum, www.whalingmuseum.org) or NOAA NCEI SanctSound.",
+            "Real recordings are not redistributed with this repository. Cite the provider of the "
+            "recordings you used, not both: Watkins Marine Mammal Sound Database (Woods Hole "
+            "Oceanographic Institution and New Bedford Whaling Museum, www.whalingmuseum.org), "
+            "doi:10.1121/2.0000358; or NOAA SanctSound Raw Passive Acoustic Data (NOAA Office of "
+            "National Marine Sanctuaries and U.S. Navy), doi:10.25921/saca-sp25, archived by NOAA "
+            "NCEI. Also cite the individual deployment and its calibration sheet.",
             "",
         ]
     )

@@ -313,6 +313,9 @@ export default function Workbench() {
         form.append('min_ici_ms', String(settings.minIciMs))
         form.append('threshold_sigma', String(settings.thresholdSigma))
         form.append('buzz_threshold_ms', '12')
+        // Signed dB re 1 V/uPa. 0 dB is the Uncalibrated preset, so it stays uncalibrated.
+        form.append('sensitivity_dbv', String(settings.sensitivity))
+        form.append('calibrate_spl', settings.sensitivity !== 0 ? 'true' : 'false')
         form.append('whistle_fmin_hz', String(settings.whistleMinHz))
         form.append('whistle_fmax_hz', String(settings.whistleMaxHz))
         form.append('snr_percentile', '82')

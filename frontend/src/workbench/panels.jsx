@@ -242,7 +242,7 @@ export function HydrophonePresetField({ value, onChange }) {
   const match = HYDROPHONE_PRESETS.find((preset) => preset.sensitivity !== null && preset.sensitivity === value)
   const selected = match ? match.id : 'custom'
   return (
-    <span className="wk-inline">
+    <span className="wk-inline wk-inline-stacked">
       <SelectField
         value={selected}
         onChange={(id) => {
@@ -250,9 +250,9 @@ export function HydrophonePresetField({ value, onChange }) {
           if (preset && preset.sensitivity !== null) onChange(preset.sensitivity)
         }}
         options={HYDROPHONE_PRESETS.map((preset) => ({ value: preset.id, label: preset.label }))}
-        width={188}
+        width="100%"
       />
-      <NumberField value={value} onChange={onChange} suffix="dB re 1 µPa" width={60} />
+      <NumberField value={value} onChange={onChange} suffix="dB re 1 µPa" width={58} />
     </span>
   )
 }

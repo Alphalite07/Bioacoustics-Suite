@@ -216,6 +216,12 @@ biosuite validate --real-dir path/to/recordings --gt-dir path/to/raven_tables
 
 This writes `benchmarks/real_validation.md`, `real_validation.tex`, 300 DPI diagnostic spectrograms and a `run_manifest.json` with the SHA-256 hash of every input file. See [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md) for public dataset links and attribution.
 
+Example run on four NOAA SanctSound 15-minute recordings (60 s analyzed per file): two 96 kHz files from the Hawaiian Islands Humpback Whale sanctuary and two 48 kHz files, from the public bucket `gs://noaa-passive-bioacoustic`. Native rates were preserved, ADI stayed at 0.71–0.74 and NDSI at −0.62 to −0.81, and the 96 kHz files produced 18–22 clicks per minute. These are physical sanity checks, not field accuracy numbers.
+
+> Recordings: NOAA Office of National Marine Sanctuaries and U.S. Navy, *SanctSound Raw Passive Acoustic Data*, NOAA NCEI, doi:10.25921/saca-sp25. These files are not included in this repository.
+
+The Watkins Marine Mammal Sound Database (`https://cis.whoi.edu/science/B/whalesounds/index.cfm`) is the companion source. Its site showed an "under maintenance" page on 2026-12-12, so this example used SanctSound. Cite Watkins as *Watkins Marine Mammal Sound Database / New Bedford Whaling Museum* (`www.whalingmuseum.org`), doi:10.1121/2.0000358.
+
 By default it uses deterministic 96 kHz mixed click/buzz/whistle scenes at 20, 10, 5, 0, and -5 dB SNR, writing JSON, Markdown, and LaTeX tables to `benchmarks/`. For a real dataset and Raven Pro TSV:
 
 ```bash

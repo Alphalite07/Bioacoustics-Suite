@@ -210,8 +210,12 @@ H' = - Σ p_i * ln(p_i),        ADI = H' / ln(N_bands)
 **Acoustic Evenness Index** (Gini evenness of the same band proportions):
 
 ```
-AEI = Gini(p_1 ... p_N)
+AEI = 1 - Gini(p_1 ... p_N)
 ```
+
+`p_i` is the share of linear spectral power in 1 kHz band `i` between 1 kHz and
+`f_high`. Power shares need no absolute dB reference, so the values do not
+change with recording gain or with a 16- or 24-bit file.
 
 **Bioacoustic Index** (area under mean band power between 2 kHz and `f_high`).
 
