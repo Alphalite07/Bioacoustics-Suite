@@ -1,4 +1,4 @@
-"""Backward-compatible launcher for ``python extract.py``."""
+"""Backward-compatible launcher for ``python scripts/extract.py``."""
 
 from bioacoustics.cli.extract import main
 

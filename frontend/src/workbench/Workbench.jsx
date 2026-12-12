@@ -135,6 +135,7 @@ export default function Workbench() {
   const [playing, setPlaying] = useState(false)
   const [playRate, setPlayRate] = useState(1)
   const [loopSelection, setLoopSelection] = useState(false)
+  const [filterToBox, setFilterToBox] = useState(false)
   const [gain, setGainState] = useState(1)
   const [overlays, setOverlays] = useState({ selections: true, ai: true, whistles: true, clicks: true, pitch: false })
   const [bearingMode, setBearingMode] = useState('tdoa')
@@ -169,6 +170,8 @@ export default function Workbench() {
   const [helpOpen, setHelpOpen] = useState(false)
   const [indices, setIndices] = useState(null)
   const [indicesBusy, setIndicesBusy] = useState(false)
+  const [summary, setSummary] = useState(null)
+  const [summaryBusy, setSummaryBusy] = useState(false)
   const engineRef = useRef(null)
   const videoRef = useRef(null)
   const mainCanvasRef = useRef(null)
@@ -580,9 +583,10 @@ export default function Workbench() {
       endSec: selection.endTime,
       rate: playRate,
       loop: loopSelection,
+      band: filterToBox ? { lowHz: selection.lowFreq, highHz: selection.highFreq } : null,
     })
     setPlaying(true)
-  }, [selections, focusSelection, playRate, loopSelection])
+  }, [selections, focusSelection, playRate, loopSelection, filterToBox])
 
   const seekTo = useCallback((timeSec) => {
     setPlayhead(timeSec)
@@ -607,9 +611,10 @@ export default function Workbench() {
       endSec: selection ? selection.endTime : null,
       rate: playRate,
       loop: loopSelection && Boolean(selection),
+      band: filterToBox && selection ? { lowHz: selection.lowFreq, highHz: selection.highFreq } : null,
     })
     setPlaying(true)
-  }, [audio, playing, playhead, selections, activeSelection, view.startSec, playRate, loopSelection])
+  }, [audio, playing, playhead, selections, activeSelection, view.startSec, playRate, loopSelection, filterToBox])
 
   useEffect(() => {
     const engine = engineRef.current
@@ -1056,6 +1061,87 @@ export default function Workbench() {
     }))
   }, [setSpec, audio])
 
+  const loadSummary = useCallback(async (id = projectId) => {
+    if (!id) {
+      setSummary(null)
+      return null
+    }
+    setSummaryBusy(true)
+    try {
+      const response = await fetch(`/api/projects/${id}/summary`)
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.detail || 'Summary failed')
+      setSummary(payload)
+      return payload
+    } catch (error) {
+      setSummary(null)
+      setStatus(`Deployment summary failed: ${error.message}`)
+      return null
+    } finally {
+      setSummaryBusy(false)
+    }
+  }, [projectId])
+
+  useEffect(() => {
+    if (projectId) loadSummary(projectId)
+    else setSummary(null)
+  }, [projectId, loadSummary])
+
+  const importAnnotations = useCallback(async (kind, file) => {
+    if (!file) return
+    const form = new FormData()
+    form.append('file', file)
+    const url = projectId
+      ? `/api/projects/${projectId}/import/${kind}`
+      : `/api/import/${kind}`
+    if (projectId && activeFileId) form.append('file_id', activeFileId)
+    try {
+      const response = await fetch(url, { method: 'POST', body: form })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.detail || 'Import failed')
+      const imported = payload.annotations || []
+      const offset = projectId ? (sliceInfo?.startSec || 0) : 0
+      const limit = audio?.durationSec ?? Infinity
+      const mapped = imported
+        .map((item) => {
+          const begin = Math.max(0, item.start_sec - offset)
+          const end = Math.min(limit, item.end_sec - offset)
+          if (!(end > begin)) return null
+          const lowFreq = Math.max(0, item.min_hz || 0)
+          const highFreq = item.max_hz || (audio ? audio.sampleRate / 2 : 0)
+          return newSelection({
+            beginTime: begin,
+            endTime: end,
+            lowFreq,
+            highFreq: Math.max(highFreq, lowFreq + 1),
+            deltaTime: end - begin,
+            deltaFreq: Math.max(0, highFreq - lowFreq),
+            label: item.label || 'unlabelled',
+            status: item.status || 'pending',
+            source: 'human',
+            annotationId: item.id || null,
+          })
+        })
+        .filter(Boolean)
+      if (mapped.length) {
+        setSelections((current) => [...current, ...mapped])
+        setActiveSelection((current) => (current < 0 ? 0 : current))
+      }
+      if (projectId && imported.length) {
+        setAnnotations((current) => {
+          const known = new Set(current.map((item) => item.id))
+          return [...current, ...imported.filter((item) => item.id && !known.has(item.id))]
+        })
+      }
+      setStatus(
+        `Imported ${payload.count ?? mapped.length} ${kind === 'raven' ? 'Raven' : 'Praat'} annotations`
+        + (payload.skipped ? ` · ${payload.skipped} skipped` : ''),
+      )
+    } catch (error) {
+      setStatus(`Annotation import failed: ${error.message}`)
+    }
+  }, [projectId, activeFileId, sliceInfo, audio])
+
   const runIndices = useCallback(async () => {
     setIndicesBusy(true)
     try {
@@ -1104,6 +1190,9 @@ export default function Workbench() {
     relabelSelection, setSelectionStatus, selectionSummary,
     cursor, setCursor, playhead, playing, togglePlay, seekTo, playSelection,
     playRate, setPlayRate, loopSelection, setLoopSelection, gain, setGain,
+    filterToBox, setFilterToBox,
+    summary, summaryBusy, loadSummary, importAnnotations,
+    summaryCsvUrl: projectId ? `/api/projects/${projectId}/summary.csv` : null,
     overlays, setOverlays,
     zoomX, zoomY, zoomSelection, zoomFull, onSpectrogramZoom,
     loggerEntries, logSpecies,
@@ -1174,6 +1263,17 @@ export default function Workbench() {
                         Quick demo · Avian Song
                       </button>
                       <div className="wk-menu-sep" />
+                      <label className="wk-menu-item">
+                        Import Annotations (Raven .txt)
+                        <input type="file" accept=".txt,.tsv" hidden
+                          onChange={(event) => { importAnnotations('raven', event.target.files?.[0]); setOpenMenu(null) }} />
+                      </label>
+                      <label className="wk-menu-item">
+                        Import Annotations (Praat .TextGrid)
+                        <input type="file" accept=".textgrid,.TextGrid,.txt" hidden
+                          onChange={(event) => { importAnnotations('textgrid', event.target.files?.[0]); setOpenMenu(null) }} />
+                      </label>
+                      <div className="wk-menu-sep" />
                       <button type="button" className="wk-menu-item" onClick={() => wb.exportActive('png')}>
                         Export figure · 300 DPI PNG
                       </button>
@@ -1199,6 +1299,7 @@ export default function Workbench() {
                           <a className="wk-menu-item" href={`/api/projects/${projectId}/export/raven`}>Export project Raven .txt</a>
                           <a className="wk-menu-item" href={`/api/projects/${projectId}/export/textgrid`}>Export project Praat .TextGrid</a>
                           <a className="wk-menu-item" href={`/api/projects/${projectId}/export/csv`}>Export project CSV</a>
+                          <a className="wk-menu-item" href={`/api/projects/${projectId}/summary.csv`}>Export deployment activity CSV</a>
                           <a className="wk-menu-item" href={`/api/projects/${projectId}/export/bundle.zip`}>Export Thesis Bundle (.zip)</a>
                         </>
                       )}

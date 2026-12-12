@@ -25,6 +25,7 @@ export class PlaybackEngine {
     this.onEnded = null
     this.onTime = null
     this.raf = null
+    this.filter = null
   }
 
   ensureContext() {
@@ -62,9 +63,29 @@ export class PlaybackEngine {
       cancelAnimationFrame(this.raf)
       this.raf = null
     }
+    if (this.filter) {
+      try {
+        this.filter.disconnect()
+      } catch {
+        // already disconnected
+      }
+      this.filter = null
+    }
   }
 
-  play({ startSec = 0, endSec = null, rate = 1, loop = false, channelMode = 'mix' } = {}) {
+  // Raven Pro style bandpass: hear only the frequencies inside the active
+  // selection. The centre is shifted by the time-expansion rate so a
+  // 0.1x slowed 40 kHz click still lands in the audible range.
+  setBandFilter(lowHz, highHz, rate = 1) {
+    if (!this.filter) return
+    const low = Math.max(1, Number(lowHz) || 0)
+    const high = Math.max(low + 1, Number(highHz) || 0)
+    const center = Math.sqrt(low * high) * rate
+    this.filter.frequency.value = Math.min(this.context.sampleRate * 0.49, Math.max(20, center))
+    this.filter.Q.value = Math.max(0.3, Math.min(20, center / (high - low)))
+  }
+
+  play({ startSec = 0, endSec = null, rate = 1, loop = false, channelMode = 'mix', band = null } = {}) {
     if (!this.buffer) return
     this.stop()
     const context = this.ensureContext()
@@ -72,7 +93,16 @@ export class PlaybackEngine {
     const source = context.createBufferSource()
     source.buffer = this.buffer
     source.playbackRate.value = rate
-    source.connect(this.gain)
+    if (band && Number(band.highHz) > Number(band.lowHz)) {
+      const filter = context.createBiquadFilter()
+      filter.type = 'bandpass'
+      this.filter = filter
+      source.connect(filter)
+      filter.connect(this.gain)
+      this.setBandFilter(band.lowHz, band.highHz, rate)
+    } else {
+      source.connect(this.gain)
+    }
     this.rate = rate
     this.loop = loop
     const start = Math.max(0, Math.min(this.buffer.duration - 0.001, startSec))

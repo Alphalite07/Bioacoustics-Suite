@@ -1,4 +1,4 @@
-"""Backward-compatible launcher for ``python make_dummy_data.py``."""
+"""Backward-compatible launcher for ``python scripts/make_dummy_data.py``."""
 
 from bioacoustics.cli.make_dummy_data import main
 

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/hero_workbench.png" alt="Bioacoustics Suite Dark Studio Workbench — 96 kHz Native Spectrogram, Whistle Contours & Click Telemetry" width="100%" />
+<img src="docs/images/workbench_raven_pro.png" alt="Bioacoustics Suite v1.2 Raven Pro workbench — 96 kHz native spectrogram, selection table and click telemetry" width="100%" />
 
 # Bioacoustics Suite
 
@@ -9,17 +9,16 @@
 [![Version](https://img.shields.io/badge/Version-v1.2-6D28D9?style=flat-square)](CITATION.cff)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI_%2B_WebSocket-009688?style=flat-square&logo=fastapi&logoColor=white)](bioacoustics/api.py)
-[![React](https://img.shields.io/badge/Frontend-React_%2B_Vite_%2B_Plotly-20232A?style=flat-square&logo=react&logoColor=61DAFB)](frontend/)
+[![React](https://img.shields.io/badge/Frontend-React_%2B_Vite_%2B_Canvas_2D-20232A?style=flat-square&logo=react&logoColor=61DAFB)](frontend/)
 [![PyTorch](https://img.shields.io/badge/Deep_Learning-PyTorch_%2B_Torchvision-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](bioacoustics/models.py)
 [![Ultralytics](https://img.shields.io/badge/Vision-YOLO26_%2F_YOLO11_%2B_ByteTrack-111F68?style=flat-square)](bioacoustics/vision.py)
 [![Praat](https://img.shields.io/badge/Physics-Praat_%2B_Librosa-6D28D9?style=flat-square)](bioacoustics/praat.py)
-[![Tests](https://img.shields.io/badge/Tests-48_Passing-16A34A?style=flat-square)](tests/)
 [![CI](https://github.com/Alphalite07/Bioacoustics-Suite/actions/workflows/ci.yml/badge.svg)](https://github.com/Alphalite07/Bioacoustics-Suite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
 `#bioacoustics` · `#marine-mammals` · `#dolphin-echolocation` · `#pamguard` · `#triton-ltsa` · `#aplose` · `#praat` · `#raven-pro` · `#pytorch` · `#yolo26`
 
-[Quick Start](#-quick-start) · [How It Works](#-upload-audio-once--analyze-everything) · [Workspaces](#-workspaces-at-a-glance) · [AI Studio](#-teach-the-ai-from-any-data) · [Feature Comparison](#-how-it-compares) · [CLI & EXE](#-cli--windows-executables)
+[Quick Start](#quick-start) · [Workbench Presets](#workbench-presets) · [AI Studio](#teach-the-ai-from-any-data) · [Deployment Workspace](#deployment-workspace) · [Methods](#methods) · [Feature Comparison](#how-it-compares) · [Technical Reference](#technical-reference-expandable)
 
 </div>
 
@@ -34,24 +33,26 @@ Bioacoustics researchers normally have to juggle **5 separate tools**: MATLAB fo
 - **Marine & ultrasonic first** — inspect 96–500 kHz recordings without implicit downsampling; choose Terrestrial or Avian presets where appropriate.
 - **Zero MATLAB required** — launch as a Windows `.exe`, desktop window, local web studio, or Docker service.
 - **Upload audio once (`sr=None` preserved)** — analyze ultrasonic **96–500 kHz** hydrophone recordings or **44.1 kHz** avian/wildlife audio across every tool automatically without re-uploading per tab.
-- **Built-in interactive demos & field tutorial** — test everything in seconds using the built-in **96 kHz Dolphin Encounter** and **Avian Song** generators and the step-by-step **Tutorial & Field Guide** tab.
+- **Built-in interactive demos** — test the workbench in seconds with the built-in **96 kHz Dolphin Encounter** and **Avian Song** generators, then switch between the five workbench presets.
+- **Interoperable annotation exchange** — import existing Raven Pro `.txt` selection tables and Praat `.TextGrid` files, edit them on the canvas, and export them back with a run manifest.
 
 ---
 
-## Upload Audio Once — Analyze Everything
+## Inside the v1.2 Workbench
 
 <div align="center">
-  <img src="docs/images/pipeline_architecture.svg" alt="PAMGuard-Style 5-Stage Data Model · Single Audio Upload Architecture" width="100%" />
+  <img src="docs/images/workbench_triton.png" alt="Triton LTSA pick-and-zoom workspace with the deployment timeline" width="100%" />
 </div>
 
-Instead of forcing you to upload the same file over and over across different windows, Bioacoustics Suite uses a **PAMGuard-style 5-stage Data Model (`PipelineTab`)** backed by a shared session cache:
+Bioacoustics Suite v1.2 is one local canvas workbench with five presets that share a single loaded recording. Load audio once, then switch presets without uploading again:
 
-1. **Upload Once (`Upload Audio Once` in Top Bar / Overview / Pipeline)** — choose Mono Mix or Stereo Array (`TDOA` bearing) and optional hydrophone SPL sensitivity (`dB re 1 µPa`).
-2. **Conditioning & Triton LTSA** — noise subtraction, configurable high-pass filtering, percentile curves (`p05`–`p95`), and constant-memory Long-Term Spectral Averages.
-3. **Detectors & Click Classifier Band Rules** — TKEO echolocation clicks, terminal feeding buzzes (`ICI <= 12 ms`), whistle contour tracking + DTW clustering, PAMGuard **GPL** energy detection, and **baleen whale moans**. Automatically classifies clicks by spectral rule:
-   - `Delphinid (20–80 kHz)` · `NBHF Porpoise (>100 kHz)` · `Sperm Whale (<15 kHz)`
-4. **Forensics & Neural Model Mapping** — Praat (`F0`, Jitter, Shimmer, HNR, `F1–F3`), Audio Slicer, and PyTorch spectrogram classification (`ResNet-18`, `ConvNeXt-Tiny`, `EfficientNet-B0`, `MobileNetV3`, `ResNet-50`).
-5. **APLOSE Review & Exports** — auto-import AI detections into APLOSE verification boxes, inspect results across every tab immediately, and export **Raven Pro (`.txt`)**, **Praat (`.TextGrid`)**, **`.ltsa.npz`**, **`*_omni.npz`**, and **CSV** tables.
+1. **Raven Pro** — drag numbered selection boxes on the spectrogram, measure peak frequency and SNR in Python, and edit the bottom selection table. `Space` plays the active box; **Filter to box** isolates its `Low Freq – High Freq` band with a Web Audio bandpass, time-expansion compensated.
+2. **Triton LTSA** — build a constant-memory deployment LTSA (`tave`, `dfreq`), click the timeline to load a native-rate slice, and read the **Deployment Activity Timeline** with per-file clicks, buzzes, whistles and ACI/NDSI.
+3. **PAMGuard** — follow the module chain, inspect TKEO clicks by band (`Delphinid 20–80 kHz`, `NBHF Porpoise >100 kHz`, `Sperm Whale <15 kHz`), see feeding buzzes (`ICI ≤ 12 ms`), whistle contours and GPL events.
+4. **AI & Forensics** — accept or reject an uncertainty-first APLOSE review queue, run Praat physics (`F0`, jitter, shimmer, HNR, `F1–F3`), compute acoustic indices (`ACI`, `ADI`, `AEI`, `BIO`, `NDSI`), and retrain the few-shot probe or a PyTorch CNN.
+5. **Full Studio** — combine the LTSA, waveform, Bearing–Time display, inspector and selection table into one custom layout.
+
+**File → Import Annotations** reads a Raven Pro `.txt` selection table or a Praat `.TextGrid` interval tier. Imported boxes draw on the canvas at once, fill the selection table, and are written to the project SQLite store when a deployment project is open. Exports cover **Raven Pro (`.txt`)**, **Praat (`.TextGrid`)**, **CSV**, **`.ltsa.npz`**, **`*_omni.npz`**, and a **Thesis Bundle `.zip`** with figures, tables and `run_manifest.json`.
 
 <div align="center">
   <img src="docs/images/dolphin_telemetry.png" alt="Real-Signal Telemetry: Inter-Click Interval Dynamics, Signature Whistle Contours & 1/3-Octave Band Energy" width="100%" />
@@ -96,7 +97,7 @@ Use the compatibility launchers `python server.py --open` and `python launch_des
 ### 3. Try It in 3 Clicks (No Recording Required)
 1. Click **96 kHz Dolphin** in the top toolbar (or **File → Quick demo · 96 kHz Dolphin**).
 2. The canvas workbench draws the waveform, native-rate spectrogram, power spectrum and click train immediately.
-3. Drag a box on the spectrogram to create a Raven selection, then open the **Triton LTSA**, **PAMGuard**, **AI & Forensics** and **Full Studio** preset tabs.
+3. Drag a box on the spectrogram to create a Raven selection, then open the **Triton LTSA**, **PAMGuard**, **AI & Forensics** and **Full Studio** presets.
 
 ---
 
@@ -126,7 +127,7 @@ The workbench is an IDE-style shell with docked panes, a compact scientific tool
 
 All detectors, the LTSA, Praat forensics, soundscape indices and selection measurements run in the Python backend. The browser only rasterizes spectra, applies brightness/contrast/colormap LUTs, draws Raven boxes and plays audio.
 
-Ultrasonic playback uses the Web Audio API with `1.0×`, `0.5×`, `0.25×` and `0.1×` time expansion, plus loop-selection, so 96–500 kHz calls become audible. WAV files are parsed in the browser at their native sample rate; they are never resampled on load.
+Ultrasonic playback uses the Web Audio API with `1.0×`, `0.5×`, `0.25×` and `0.1×` time expansion, plus loop-selection, so 96–500 kHz calls become audible. Enable **Filter to box** to pass the active selection through a Raven Pro style bandpass; the centre frequency follows the time-expansion rate. WAV files are parsed in the browser at their native sample rate; they are never resampled on load.
 
 ---
 
@@ -147,7 +148,9 @@ For a multi-file project, index verified human annotations in SQLite, sort uncer
 
 ## Deployment Workspace
 
-Switch the top-bar workspace to **Multi-File Deployment**, create a project from a local audio directory, and index WAV/FLAC headers and hashes in place. The deployment LTSA is disk-backed; clicking its timeline loads a bounded native-sample-rate slice for APLOSE or PAMGuard. Optional video can be attached with `video_offset_sec`; clicking the acoustic timeline seeks the video, and the optional YOLO/ByteTrack action produces annotated playback.
+Open **Project → Open / index deployment folder** to create a project from a local audio directory. WAV/FLAC headers and SHA-256 hashes are indexed in place; no audio is copied. The deployment LTSA is disk-backed, and clicking its timeline loads a bounded native-sample-rate slice for APLOSE or PAMGuard. Optional video can be attached with `video_offset_sec`; clicking the acoustic timeline seeks the video, and the optional YOLO/ByteTrack action produces annotated playback.
+
+The Triton preset adds a **Deployment Activity Timeline** for any multi-file project. It reads `GET /api/projects/{id}/summary` and plots per-file clicks, buzzes, whistles and ACI/NDSI, with a 300 DPI PNG export and a CSV download. The same endpoint accepts `window_sec` to bound how much of each file is analysed.
 
 ## Triton Docked Workstation
 
@@ -164,6 +167,12 @@ The following local API routes back these controls:
 - `POST /api/ltsa/jobs/{job_id}/zoom` — returns spectrogram, waveform, and Welch PSD data for the requested interval.
 
 Keyboard shortcuts in the workstation: **← / →** step through the selected interval, **+ / -** zoom, **Space** toggle playback, and **L** log the current pick. Shortcuts are disabled while editing a form control. Deployment paths must be visible to the server process; uploaded audio and calibration files are stored only in temporary per-request folders and cleaned after processing.
+
+---
+
+## Methods
+
+The full scientific reference is in **[docs/METHODS.md](docs/METHODS.md)**. It gives the equations, units, implementation modules and peer-reviewed citations for native ultrasonic preservation, hydrophone SPL calibration, TDOA bearings, Triton LTSA, TKEO clicks and buzz thresholds, whistle contours and DTW, GPL detection, Praat acoustics, soundscape indices, active-learning splits and `run_manifest.json` reproducibility.
 
 ---
 
@@ -295,6 +304,8 @@ Bioacoustics-Suite/
 │   ├── models.py        # ResNet-18/50, ConvNeXt-Tiny, EfficientNet-B0, MobileNetV3, 3D PCA, BehaviorLSTM
 │   ├── dataset.py       # Stratified ImageFolder compiler, Confusion Matrix eval, CNN & LSTM trainers
 │   ├── project.py       # SQLite deployment indexing, slices, annotations, and model runs
+│   ├── importers.py     # Raven Pro .txt and Praat .TextGrid annotation import
+│   ├── deployment.py    # Per-file deployment activity summary and CSV export
 │   ├── learning.py      # Deterministic grouped splits, few-shot embeddings, and thesis metrics
 │   ├── manifest.py      # SHA-256 reproducibility sidecars for exports and model checkpoints
 │   ├── benchmark.py     # Raven-grounded real benchmark and offline synthetic SNR harness
@@ -303,8 +314,9 @@ Bioacoustics-Suite/
 │   ├── universal_ml.py  # Photo ID CNN, HuggingFace Hub streaming, ZIP ingest & Tabular/Behavior ML
 │   ├── storage.py       # Lightweight SQLite history persistence (runs/suite_history.db)
 │   └── api.py           # FastAPI REST + Unified Pipeline (/api/pipeline/run) + WebSocket (/ws/radar)
-├── frontend/            # React + Vite + Tailwind + Plotly.js Dark/Light UI (12 workspaces)
-├── docs/images/         # README banner and workflow illustrations
+├── frontend/            # React + Vite + Canvas 2D workbench (5 presets, light/dark)
+├── docs/                # METHODS.md scientific reference and README images
+├── docs/images/         # README banner and workbench screenshots
 ├── annotations/         # Saved APLOSE campaign JSON annotation files
 ├── raw_images/          # User-created classes & spectrogram PNGs
 ├── raw_audio/           # User-created classes & raw audio files
@@ -313,6 +325,7 @@ Bioacoustics-Suite/
 ├── server.py            # Web server launcher
 ├── launch_desktop.py    # Desktop PyWebView wrapper
 ├── build_exe.py         # PyInstaller Server + Desktop EXE packager
+├── scripts/             # Legacy single-task launchers (python scripts/extract.py, ...)
 └── tests/               # Automated pytest suite
 ```
 
@@ -326,7 +339,7 @@ Bioacoustics-Suite/
 .venv\Scripts\python.exe -m pytest -v
 ```
 
-*(Verified with 16/16 passing integration & unit tests covering multi-taxa DSP, Triton LTSA, APLOSE, Praat Forensics, Universal ML, YOLO26/ConvNeXt/EfficientNet models, and the unified single-audio pipeline.)*
+The suite runs offline with no model-weight downloads. The live count is on the [CI badge](https://github.com/Alphalite07/Bioacoustics-Suite/actions/workflows/ci.yml) so it never goes stale. Tests cover multi-taxa DSP, Triton LTSA, APLOSE, Praat forensics, annotation import round-trips, deployment summaries, Universal ML and the YOLO models.
 
 ## License & Citation
 

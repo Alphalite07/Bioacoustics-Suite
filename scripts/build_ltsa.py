@@ -1,4 +1,4 @@
-"""Backward-compatible launcher for ``python build_ltsa.py``."""
+"""Backward-compatible launcher for ``python scripts/build_ltsa.py``."""
 
 from bioacoustics.cli.build_ltsa import main
 

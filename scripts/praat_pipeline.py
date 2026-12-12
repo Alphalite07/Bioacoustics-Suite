@@ -1,4 +1,4 @@
-"""Backward-compatible launcher for ``python praat_pipeline.py``."""
+"""Backward-compatible launcher for ``python scripts/praat_pipeline.py``."""
 
 from bioacoustics.cli.praat_pipeline import main
 

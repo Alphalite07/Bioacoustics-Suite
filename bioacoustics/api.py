@@ -60,6 +60,8 @@ from .config import (
     get_resource_path,
 )
 from .dataset import compile_image_dataset, train_acoustic_model
+from .deployment import compute_project_summary, summary_to_csv
+from .importers import parse_annotations
 from .indices import compute_indices as compute_diversity_indices
 from .dolphin import (
     build_raven_selection_table,
@@ -684,6 +686,170 @@ def delete_project_annotation_endpoint(project_id: str, annotation_id: str) -> d
     return {"deleted": True, "id": annotation_id}
 
 
+MAX_ANNOTATION_IMPORT_BYTES = 20 * 1024 * 1024
+
+
+async def _parse_annotation_upload(file: UploadFile, kind: str) -> dict[str, Any]:
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+    if len(raw) > MAX_ANNOTATION_IMPORT_BYTES:
+        raise HTTPException(status_code=413, detail="Annotation file is too large.")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("latin-1")
+    try:
+        annotations = parse_annotations(kind, text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {
+        "format": kind,
+        "source_filename": os.path.basename(file.filename or "annotations"),
+        "count": len(annotations),
+        "annotations": annotations,
+    }
+
+
+def _persist_imported_annotations(
+    project_id: str,
+    annotations: list[dict[str, Any]],
+    file_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Write parsed boxes into the project SQLite annotations table."""
+    try:
+        project_store.get_project(project_id, db_path=PROJECT_DB_PATH)
+        files = project_store.list_audio_files(project_id, db_path=PROJECT_DB_PATH)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    if not files:
+        raise HTTPException(status_code=400, detail="This project has no indexed audio files.")
+    by_id = {item["id"]: item for item in files}
+    if file_id is not None and file_id not in by_id:
+        raise HTTPException(status_code=404, detail="Audio file not found in this project.")
+    by_name = {os.path.basename(item["filepath"]).lower(): item for item in files}
+    persisted: list[dict[str, Any]] = []
+    skipped = 0
+    for item in annotations:
+        if file_id:
+            record = by_id[file_id]
+        else:
+            record = by_name.get(
+                os.path.basename(str(item.get("filename") or "")).lower()
+            ) or files[0]
+        nyquist = float(record["sample_rate"]) / 2.0
+        duration = float(record["duration_sec"])
+        start = min(max(0.0, float(item["start_sec"])), max(0.0, duration - 0.001))
+        end = min(max(float(item["end_sec"]), start + 0.001), duration)
+        low = min(max(0.0, float(item.get("min_hz") or 0.0)), nyquist)
+        high = min(max(float(item.get("max_hz") or nyquist), low), nyquist)
+        if end <= start or high < low:
+            skipped += 1
+            continue
+        try:
+            persisted.append(
+                project_store.create_project_annotation(
+                    project_id=project_id,
+                    file_id=record["id"],
+                    start_sec=start,
+                    end_sec=end,
+                    min_hz=low,
+                    max_hz=high,
+                    label=str(item.get("label") or "unlabelled"),
+                    confidence=item.get("confidence"),
+                    source="human",
+                    verified_status="pending",
+                    db_path=PROJECT_DB_PATH,
+                )
+            )
+        except (KeyError, ValueError):
+            skipped += 1
+    return {
+        "project_id": project_id,
+        "count": len(persisted),
+        "imported": len(persisted),
+        "skipped": skipped,
+        "annotations": persisted,
+    }
+
+
+@app.post("/api/import/raven")
+async def import_raven_annotations(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Parse a Raven Pro tab-delimited selection table into unified annotations."""
+    return await _parse_annotation_upload(file, "raven")
+
+
+@app.post("/api/import/textgrid")
+async def import_textgrid_annotations(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Parse a Praat TextGrid interval tier into unified annotations."""
+    return await _parse_annotation_upload(file, "textgrid")
+
+
+@app.post("/api/projects/{project_id}/import/raven")
+async def import_project_raven_annotations(
+    project_id: str,
+    file: UploadFile = File(...),
+    file_id: Optional[str] = Form(None),
+) -> dict[str, Any]:
+    """Import Raven selections and persist them in the project SQLite table."""
+    parsed = await _parse_annotation_upload(file, "raven")
+    return _persist_imported_annotations(project_id, parsed["annotations"], file_id=file_id)
+
+
+@app.post("/api/projects/{project_id}/import/textgrid")
+async def import_project_textgrid_annotations(
+    project_id: str,
+    file: UploadFile = File(...),
+    file_id: Optional[str] = Form(None),
+) -> dict[str, Any]:
+    """Import Praat TextGrid intervals and persist them in the project table."""
+    parsed = await _parse_annotation_upload(file, "textgrid")
+    return _persist_imported_annotations(project_id, parsed["annotations"], file_id=file_id)
+
+
+@app.get("/api/projects/{project_id}/summary")
+def project_deployment_summary(
+    project_id: str,
+    window_sec: float = Query(10.0, gt=0, le=30),
+) -> dict[str, Any]:
+    """Per-file click, buzz, whistle and soundscape activity for a deployment."""
+    try:
+        return compute_project_summary(
+            project_id, db_path=PROJECT_DB_PATH, window_sec=window_sec
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/projects/{project_id}/summary.csv")
+def project_deployment_summary_csv(
+    project_id: str,
+    window_sec: float = Query(10.0, gt=0, le=30),
+) -> Response:
+    """CSV export of the deployment activity timeline summary."""
+    try:
+        summary = compute_project_summary(
+            project_id, db_path=PROJECT_DB_PATH, window_sec=window_sec
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    filename = f"{summary['project_name'].replace(' ', '_')}_deployment_activity.csv"
+    return _export_response(
+        summary_to_csv(summary),
+        "text/csv; charset=utf-8",
+        filename,
+        extra={
+            "export_type": "deployment_activity_csv",
+            "project_id": project_id,
+            "totals": summary["totals"],
+        },
+    )
+
+
 @app.post("/api/projects/{project_id}/active-learning/retrain")
 def retrain_project_probe(
     project_id: str, req: ProjectRetrainRequest
@@ -1274,7 +1440,7 @@ def export_project_annotations_raven(project_id: str) -> Response:
     out = io.StringIO()
     writer = csv.writer(out, delimiter="\t", lineterminator="\n")
     writer.writerow([
-        "Selection", "View", "Channel", "Begin Time (s)", "End Time (s)",
+        "Selection", "View", "Channel", "Begin File", "Begin Time (s)", "End Time (s)",
         "Low Freq (Hz)", "High Freq (Hz)", "Delta Time (s)", "Delta Freq (Hz)",
         "Peak Freq (Hz)", "Peak Power (dB)", "SNR (dB)", "Annotation",
         "Confidence", "Status",
@@ -1304,6 +1470,7 @@ def export_project_annotations_raven(project_id: str) -> Response:
                 pass
         writer.writerow([
             index, "Spectrogram 1", 1,
+            annotation.get("filename") or "",
             round(float(annotation["start_sec"]), 5),
             round(float(annotation["end_sec"]), 5),
             round(float(annotation["min_hz"]), 2),

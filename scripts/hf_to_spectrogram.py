@@ -1,4 +1,4 @@
-"""Backward-compatible launcher for ``python hf_to_spectrogram.py``."""
+"""Backward-compatible launcher for ``python scripts/hf_to_spectrogram.py``."""
 
 from bioacoustics.cli.hf_to_spectrogram import main
 

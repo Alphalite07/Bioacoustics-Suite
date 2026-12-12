@@ -258,8 +258,9 @@ def test_workbench_flow_exports_and_manifests(client, tmp_path):
 
     raven_body = exports["raven"].text
     header = raven_body.splitlines()[0].split("\t")
-    assert header[:7] == [
-        "Selection", "View", "Channel", "Begin Time (s)", "End Time (s)", "Low Freq (Hz)", "High Freq (Hz)",
+    assert header[:8] == [
+        "Selection", "View", "Channel", "Begin File", "Begin Time (s)", "End Time (s)",
+        "Low Freq (Hz)", "High Freq (Hz)",
     ]
     assert "Peak Freq (Hz)" in header and "SNR (dB)" in header
     assert len(raven_body.strip().splitlines()) == 2

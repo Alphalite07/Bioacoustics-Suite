@@ -1,4 +1,4 @@
-"""Backward-compatible launcher for ``python train_behavior.py``."""
+"""Backward-compatible launcher for ``python scripts/train_behavior.py``."""
 
 from bioacoustics.cli.train_behavior import main
 

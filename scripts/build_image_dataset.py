@@ -1,4 +1,4 @@
-"""Backward-compatible launcher for ``python build_image_dataset.py``."""
+"""Backward-compatible launcher for ``python scripts/build_image_dataset.py``."""
 
 from bioacoustics.cli.build_image_dataset import main
 

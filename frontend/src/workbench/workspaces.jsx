@@ -106,6 +106,7 @@ export function PlaybackBar({ wb }) {
           ]} width={70} />
       </Field>
       <Toggle label="Loop selection" checked={wb.loopSelection} onChange={wb.setLoopSelection} />
+      <Toggle label="Filter to box" checked={wb.filterToBox} onChange={wb.setFilterToBox} />
       <Slider label="Gain" value={wb.gain} min={0} max={2} step={0.05}
         onChange={(value) => wb.setGain(value)} display={`${Math.round(wb.gain * 100)}%`} />
       <span className="wk-mono wk-time">
@@ -274,9 +275,114 @@ function SelectionSummary({ wb }) {
   )
 }
 
+export function DeploymentTimeline({ wb, canvasRef }) {
+  const files = wb.summary?.files || []
+  React.useEffect(() => {
+    const canvas = canvasRef?.current
+    if (!canvas || !files.length) return
+    const width = 760
+    const height = 138
+    const dpr = Math.min(2, window.devicePixelRatio || 1)
+    canvas.width = Math.round(width * dpr)
+    canvas.height = Math.round(height * dpr)
+    const ctx = canvas.getContext('2d')
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    const palette = wb.palette || {}
+    ctx.fillStyle = palette.bg || '#ffffff'
+    ctx.fillRect(0, 0, width, height)
+    const left = 36
+    const right = width - 10
+    const top = 14
+    const bottom = height - 24
+    const maxClicks = Math.max(1, ...files.map((file) => file.click_count || 0))
+    const slot = (right - left) / Math.max(1, files.length)
+    ctx.strokeStyle = palette.grid || '#e4e4e7'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(left, top)
+    ctx.lineTo(left, bottom)
+    ctx.lineTo(right, bottom)
+    ctx.stroke()
+    ctx.font = '9px monospace'
+    ctx.fillStyle = palette.muted || '#71717a'
+    ctx.fillText(String(maxClicks), 4, top + 8)
+    ctx.fillText('0', 4, bottom)
+    files.forEach((file, index) => {
+      const x = left + index * slot
+      const barWidth = Math.max(1.5, slot * 0.62)
+      const clicks = file.click_count || 0
+      const barHeight = (clicks / maxClicks) * (bottom - top - 8)
+      ctx.fillStyle = palette.accent || '#0f766e'
+      ctx.globalAlpha = 0.75
+      ctx.fillRect(x + (slot - barWidth) / 2, bottom - barHeight, barWidth, barHeight)
+      ctx.globalAlpha = 1
+      if (file.buzz_count) {
+        ctx.fillStyle = palette.selection || '#b91c1c'
+        const capHeight = Math.max(2, Math.min(barHeight, (file.buzz_count / maxClicks) * (bottom - top - 8)))
+        ctx.fillRect(x + (slot - barWidth) / 2, bottom - barHeight - capHeight - 1, barWidth, capHeight)
+      }
+      if (files.length <= 20 || index % Math.ceil(files.length / 20) === 0) {
+        ctx.fillStyle = palette.muted || '#71717a'
+        ctx.fillText(String(file.order ?? index + 1), x + 1, bottom + 11)
+      }
+    })
+    const aciValues = files.map((file) => (file.aci == null ? null : file.aci))
+    const finiteAci = aciValues.filter((value) => value != null)
+    if (finiteAci.length > 1) {
+      const aciMax = Math.max(...finiteAci) || 1
+      ctx.strokeStyle = palette.ink || '#18181b'
+      ctx.globalAlpha = 0.55
+      ctx.beginPath()
+      let started = false
+      aciValues.forEach((value, index) => {
+        if (value == null) return
+        const x = left + index * slot + slot / 2
+        const y = bottom - (value / aciMax) * (bottom - top - 8)
+        if (!started) {
+          ctx.moveTo(x, y)
+          started = true
+        } else {
+          ctx.lineTo(x, y)
+        }
+      })
+      ctx.stroke()
+      ctx.globalAlpha = 1
+    }
+    ctx.fillStyle = palette.muted || '#71717a'
+    ctx.fillText('file order · bars = clicks · amber = buzz · line = ACI', left, height - 5)
+  }, [files, wb.palette, canvasRef])
+  const totals = wb.summary?.totals
+  return (
+    <div className="wk-panel">
+      <div className="wk-panel-head">
+        <span className="wk-panel-title">Deployment Activity Timeline</span>
+        <span className="wk-mono wk-panel-meta">
+          {wb.summaryBusy
+            ? 'summarising…'
+            : totals
+              ? `${totals.file_count} files · ${totals.click_count} clicks · ${totals.buzz_count} buzz · ${totals.whistle_count} whistles`
+              : 'no project summary'}
+        </span>
+      </div>
+      <canvas ref={canvasRef} style={{ width: '100%', height: 138, display: 'block' }} />
+      <div className="wk-export-row">
+        <ToolButton onClick={() => wb.loadSummary()} disabled={wb.summaryBusy}>Refresh summary</ToolButton>
+        <ToolButton onClick={() => exportCanvasPng(canvasRef?.current, 'deployment_activity_timeline', 300)}>
+          Export timeline 300 DPI PNG
+        </ToolButton>
+        {wb.summaryCsvUrl && (
+          <a className="wk-tool" href={wb.summaryCsvUrl}>Deployment activity CSV</a>
+        )}
+        <span className="wk-hint">Per-file clicks, buzzes, whistles and ACI/NDSI from the Python backend.</span>
+      </div>
+    </div>
+  )
+}
+
 export function TritonWorkspace({ wb }) {
   const ltsaRef = React.useRef(null)
   const specRef = React.useRef(null)
+  const timelineRef = React.useRef(null)
   return (
     <div className="wk-triton">
       <div className="wk-panel">
@@ -327,6 +433,7 @@ export function TritonWorkspace({ wb }) {
         />
         <div className="wk-hint">Click the LTSA to lazy-load that slice. Shift-drag draws a viewport box.</div>
       </div>
+      {wb.projectId && <DeploymentTimeline wb={wb} canvasRef={timelineRef} />}
       <div className="wk-triton-bottom">
         <SpectrogramPanel wb={wb} height={260} canvasRef={specRef} />
         <aside className="wk-right-dock">

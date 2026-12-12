@@ -1,4 +1,4 @@
-"""Backward-compatible launcher for ``python generate_dataset.py``."""
+"""Backward-compatible launcher for ``python scripts/generate_dataset.py``."""
 
 from bioacoustics.cli.generate_dataset import main
 
