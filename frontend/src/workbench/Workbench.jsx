@@ -33,6 +33,84 @@ const SPECIES_PRESETS = {
 
 const MENUS = ['File', 'Project', 'Deployment', 'Tools', 'Parameters', 'Help']
 const MAX_BROWSER_DECODE_BYTES = 150 * 1024 * 1024
+const STATIC_DEMO = import.meta.env.VITE_STATIC_DEMO === 'true'
+const BASE_URL = import.meta.env.BASE_URL || '/'
+const LOCAL_ONLY_TIP = 'Available in local / Windows .exe / Docker mode'
+
+function exportSelectionsRavenTxt(selections, filename = 'biosuite_selections.txt') {
+  const header = [
+    'Selection', 'View', 'Channel', 'Begin Time (s)', 'End Time (s)',
+    'Low Freq (Hz)', 'High Freq (Hz)', 'Delta Time (s)', 'Delta Freq (Hz)',
+    'Peak Freq (Hz)', 'Peak Power (dB)', 'SNR (dB)', 'Annotation', 'Status',
+  ].join('\t')
+  const rows = selections.map((sel, index) => [
+    index + 1,
+    sel.view || 'Spectrogram 1',
+    sel.channel ?? 1,
+    sel.beginTime.toFixed(4),
+    sel.endTime.toFixed(4),
+    sel.lowFreq.toFixed(1),
+    sel.highFreq.toFixed(1),
+    (sel.endTime - sel.beginTime).toFixed(4),
+    (sel.highFreq - sel.lowFreq).toFixed(1),
+    sel.peakFreq != null ? sel.peakFreq.toFixed(1) : '',
+    sel.peakPower != null ? sel.peakPower.toFixed(2) : '',
+    sel.snr != null ? sel.snr.toFixed(2) : '',
+    sel.label || 'unlabelled',
+    sel.status || 'pending',
+  ].join('\t'))
+  const blob = new Blob([[header, ...rows].join('\n') + '\n'], { type: 'text/tab-separated-values;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function hydrateLtsaPayload(payload, fallbackTave = 0.5, fallbackDfreq = 200) {
+  const rows = payload?.ltsa_db || []
+  const bins = rows.length
+  const columns = rows[0]?.length || 0
+  const flat = new Float32Array(bins * columns)
+  rows.forEach((row, rowIndex) => {
+    row.forEach((value, columnIndex) => {
+      flat[columnIndex * bins + rowIndex] = value
+    })
+  })
+  return {
+    db: flat,
+    columns,
+    bins,
+    freqs: Float32Array.from(payload?.freqs || []),
+    times: Float32Array.from(payload?.times || []),
+    taveSec: payload?.time_bin_sec ?? fallbackTave,
+    dfreqHz: payload?.freq_bin_hz ?? fallbackDfreq,
+    minDb: -120,
+    maxDb: -20,
+    totalDurationSec: payload?.total_duration_sec || 0,
+    fileMap: payload?.file_map || [],
+  }
+}
+
+function hydrateForensicsPayload(payload, beginSec = 0) {
+  const summary = payload?.praat?.summary || payload?.summary
+  if (!summary) return null
+  const pitchTimes = payload?.praat?.contours?.pitch?.times || []
+  const pitchHz = payload?.praat?.contours?.pitch?.hz || []
+  return {
+    f0: summary.avg_pitch_hz,
+    jitterPct: summary.jitter_local_pct ?? null,
+    shimmerPct: summary.shimmer_local_pct ?? null,
+    hnrDb: summary.avg_hnr_db,
+    formants: [summary.avg_f1_hz, summary.avg_f2_hz, summary.avg_f3_hz],
+    voicedFrames: summary.voiced_percentage,
+    pitchTrack: pitchTimes
+      .map((time, index) => ({ timeSec: beginSec + time, f0: pitchHz[index] }))
+      .filter((point) => point.f0 != null && Number.isFinite(point.f0)),
+    source: 'praat-parselmouth',
+  }
+}
 
 let selectionCounter = 0
 
@@ -111,9 +189,9 @@ function loadStoredTheme() {
   return 'light'
 }
 
-export default function Workbench() {
+export default function Workbench({ initialPreset = 'raven', onBackToOverview = null } = {}) {
   const [theme, setTheme] = useState(loadStoredTheme)
-  const [preset, setPreset] = useState('raven')
+  const [preset, setPreset] = useState(initialPreset)
   const [openMenu, setOpenMenu] = useState(null)
   const [audio, setAudio] = useState(null)
   const [sourceFile, setSourceFile] = useState(null)
@@ -276,6 +354,10 @@ export default function Workbench() {
   // --- Python detector runs ------------------------------------------------
 
   const runDetectors = useCallback(async (options = {}) => {
+    if (STATIC_DEMO) {
+      setStatus('Static demo uses precomputed Python detector outputs · Download Windows .exe or run biosuite serve for live re-runs')
+      return analysis
+    }
     const project = options.projectId ?? projectId
     const fileId = options.fileId ?? activeFileId
     const uploadFile = options.file ?? sourceFile
@@ -351,6 +433,10 @@ export default function Workbench() {
 
   const loadFile = useCallback(async (file) => {
     if (!file) return
+    if (STATIC_DEMO) {
+      setStatus(`Local audio upload is disabled in GitHub Pages Static Demo (${LOCAL_ONLY_TIP}).`)
+      return
+    }
     if (file.size > MAX_BROWSER_DECODE_BYTES) {
       setStatus(
         `File is ${(file.size / 1048576).toFixed(0)} MB. Use Project → open a deployment folder so the backend slices it without browser RAM.`,
@@ -377,6 +463,46 @@ export default function Workbench() {
     if (!config) return
     try {
       setStatus(`Loading ${config.label} demo…`)
+      if (STATIC_DEMO) {
+        const [wavResp, jsonResp] = await Promise.all([
+          fetch(`${BASE_URL}demo/${presetKey}.wav`),
+          fetch(`${BASE_URL}demo/${presetKey}.json`),
+        ])
+        if (!wavResp.ok || !jsonResp.ok) throw new Error('static demo assets unavailable')
+        const [wavBuf, bundle] = await Promise.all([wavResp.arrayBuffer(), jsonResp.json()])
+        const parsed = parseWav(wavBuf)
+        const name = bundle.filename || `${config.demo}_${config.label.replace(/\s+/g, '_')}.wav`
+        setSourceFile(null)
+        setProjectId(null)
+        setProject(null)
+        setActiveFileId(null)
+        setSliceInfo(null)
+        adoptAudio({ ...parsed, name, native: true })
+        setSpec({ highFreq: Math.min(config.highFreq, parsed.sampleRate / 2), fftSize: config.fftSize, cmap: config.cmap })
+        setView((current) => ({ ...current, highFreq: Math.min(config.highFreq, parsed.sampleRate / 2), lowFreq: config.lowFreq }))
+        if (bundle.analysis) {
+          setAnalysis(bundle.analysis)
+          const hasBearing = (bundle.analysis.clicks_analysis?.clicks || []).some(
+            (click) => click.bearing_deg != null,
+          )
+          setBearingMode(hasBearing ? 'tdoa' : 'amplitude')
+        }
+        if (bundle.forensics) {
+          setForensics(hydrateForensicsPayload(bundle.forensics, 0))
+        }
+        if (bundle.indices) {
+          setIndices({ ...bundle.indices, mode: 'static-demo' })
+        }
+        if (bundle.ltsa) {
+          setLtsa(hydrateLtsaPayload(bundle.ltsa, 0.5, 200))
+          setLtsaMessage(`Precomputed Python LTSA · ${(bundle.ltsa.total_duration_sec || parsed.durationSec).toFixed(1)} s`)
+        }
+        setStatus(
+          `Precomputed Python demo · ${bundle.analysis?.clicks_analysis?.click_count ?? 0} clicks · `
+          + `${bundle.analysis?.whistles_analysis?.whistle_count ?? 0} whistles`,
+        )
+        return
+      }
       const response = await fetch(`/api/demo/wav?preset=${encodeURIComponent(config.demo)}`)
       if (!response.ok) throw new Error('demo endpoint unavailable')
       const blob = await response.blob()
@@ -423,6 +549,10 @@ export default function Workbench() {
     })
     setSelections((current) => [...current, selection])
     setActiveSelection(selections.length)
+
+    if (STATIC_DEMO) {
+      return
+    }
 
     let measurement = null
     try {
@@ -723,6 +853,10 @@ export default function Workbench() {
   // --- Praat forensics (Python parselmouth) -------------------------------
 
   const runForensics = useCallback(async () => {
+    if (STATIC_DEMO) {
+      setStatus(`Showing precomputed Python Praat forensics (${LOCAL_ONLY_TIP}).`)
+      return
+    }
     const selection = selections[activeSelection]
     const begin = selection?.beginTime ?? view.startSec
     const end = selection?.endTime ?? view.startSec + view.durationSec
@@ -784,6 +918,10 @@ export default function Workbench() {
   // --- Projects ------------------------------------------------------------
 
   const refreshProjects = useCallback(async () => {
+    if (STATIC_DEMO) {
+      setProjects([])
+      return
+    }
     try {
       const response = await fetch('/api/projects')
       const payload = await response.json()
@@ -794,8 +932,12 @@ export default function Workbench() {
   }, [])
 
   useEffect(() => {
+    if (STATIC_DEMO) {
+      loadDemo('dolphin')
+      return
+    }
     refreshProjects()
-  }, [refreshProjects])
+  }, [refreshProjects]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadProjectDetail = useCallback(async (id) => {
     const detail = await fetch(`/api/projects/${id}`).then((response) => response.json())
@@ -860,6 +1002,10 @@ export default function Workbench() {
   }, [projectId, projectFiles, adoptAudio, runDetectors])
 
   const rebuildLtsa = useCallback(async () => {
+    if (STATIC_DEMO) {
+      setLtsaMessage('Showing precomputed Python LTSA (GitHub Pages Static Demo)')
+      return
+    }
     if (projectId) {
       try {
         setLtsaBusy(true)
@@ -974,6 +1120,10 @@ export default function Workbench() {
   }, [ltsa, projectId, fetchSlice, sliceDuration])
 
   const retrain = useCallback(async () => {
+    if (STATIC_DEMO) {
+      setStatus(`Active learning retrain requires a local Python backend (${LOCAL_ONLY_TIP}).`)
+      return
+    }
     if (!projectId) return
     setTrainingBusy(true)
     try {
@@ -1171,6 +1321,10 @@ export default function Workbench() {
   }, [projectId, activeFileId, sliceInfo, audio])
 
   const runIndices = useCallback(async () => {
+    if (STATIC_DEMO) {
+      setStatus(`Showing precomputed Python soundscape indices (${LOCAL_ONLY_TIP}).`)
+      return
+    }
     setIndicesBusy(true)
     try {
       if (projectId) {
@@ -1261,6 +1415,17 @@ export default function Workbench() {
     <div className={`wk-root wk-theme-${theme}`} data-preset={preset}>
       <header className="wk-menubar">
         <div className="wk-brand">
+          {onBackToOverview && (
+            <button
+              type="button"
+              className="wk-tool"
+              onClick={onBackToOverview}
+              title="Return to Bioacoustics Suite project overview"
+              style={{ marginRight: 6 }}
+            >
+              ← Back to Project Overview
+            </button>
+          )}
           <span className="wk-brand-mark">BS</span>
           <span className="wk-brand-name">Bioacoustics Suite</span>
           <span className="wk-brand-version wk-mono">v1.2</span>
@@ -1279,9 +1444,13 @@ export default function Workbench() {
                 <div className="wk-menu-pop" onMouseLeave={() => setOpenMenu(null)}>
                   {menu === 'File' && (
                     <>
-                      <label className="wk-menu-item">
+                      <label
+                        className="wk-menu-item"
+                        title={STATIC_DEMO ? LOCAL_ONLY_TIP : undefined}
+                        style={STATIC_DEMO ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+                      >
                         Open audio file…
-                        <input type="file" accept=".wav,.flac,.ogg,.mp3" hidden
+                        <input type="file" accept=".wav,.flac,.ogg,.mp3" hidden disabled={STATIC_DEMO}
                           onChange={(event) => { loadFile(event.target.files?.[0]); setOpenMenu(null) }} />
                       </label>
                       <button type="button" className="wk-menu-item" onClick={() => { loadDemo('dolphin'); setOpenMenu(null) }}>
@@ -1291,17 +1460,33 @@ export default function Workbench() {
                         Quick demo · Avian Song
                       </button>
                       <div className="wk-menu-sep" />
-                      <label className="wk-menu-item">
+                      <label
+                        className="wk-menu-item"
+                        title={STATIC_DEMO ? LOCAL_ONLY_TIP : undefined}
+                        style={STATIC_DEMO ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+                      >
                         Import Annotations (Raven .txt)
-                        <input type="file" accept=".txt,.tsv" hidden
+                        <input type="file" accept=".txt,.tsv" hidden disabled={STATIC_DEMO}
                           onChange={(event) => { importAnnotations('raven', event.target.files?.[0]); setOpenMenu(null) }} />
                       </label>
-                      <label className="wk-menu-item">
+                      <label
+                        className="wk-menu-item"
+                        title={STATIC_DEMO ? LOCAL_ONLY_TIP : undefined}
+                        style={STATIC_DEMO ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+                      >
                         Import Annotations (Praat .TextGrid)
-                        <input type="file" accept=".textgrid,.TextGrid,.txt" hidden
+                        <input type="file" accept=".textgrid,.TextGrid,.txt" hidden disabled={STATIC_DEMO}
                           onChange={(event) => { importAnnotations('textgrid', event.target.files?.[0]); setOpenMenu(null) }} />
                       </label>
                       <div className="wk-menu-sep" />
+                      <button
+                        type="button"
+                        className="wk-menu-item"
+                        disabled={selections.length === 0}
+                        onClick={() => { exportSelectionsRavenTxt(selections); setOpenMenu(null) }}
+                      >
+                        Export Raven selection table (.txt)
+                      </button>
                       <button type="button" className="wk-menu-item" onClick={() => wb.exportActive('png')}>
                         Export figure · 300 DPI PNG
                       </button>
@@ -1315,7 +1500,13 @@ export default function Workbench() {
                   )}
                   {menu === 'Project' && (
                     <>
-                      <button type="button" className="wk-menu-item" onClick={() => { setProjectDialog({ root: '', name: '' }); setOpenMenu(null) }}>
+                      <button
+                        type="button"
+                        className="wk-menu-item"
+                        disabled={STATIC_DEMO}
+                        title={STATIC_DEMO ? LOCAL_ONLY_TIP : undefined}
+                        onClick={() => { setProjectDialog({ root: '', name: '' }); setOpenMenu(null) }}
+                      >
                         Open / index deployment folder…
                       </button>
                       <button type="button" className="wk-menu-item" onClick={() => { openDemoProject(); setOpenMenu(null) }}>
@@ -1368,7 +1559,13 @@ export default function Workbench() {
                       <button type="button" className="wk-menu-item" onClick={() => { runDetectors(); setOpenMenu(null) }}>
                         Re-run Python detectors
                       </button>
-                      <button type="button" className="wk-menu-item" onClick={() => { retrain(); setOpenMenu(null) }}>
+                      <button
+                        type="button"
+                        className="wk-menu-item"
+                        disabled={STATIC_DEMO}
+                        title={STATIC_DEMO ? LOCAL_ONLY_TIP : undefined}
+                        onClick={() => { retrain(); setOpenMenu(null) }}
+                      >
                         Active learning retrain
                       </button>
                     </>
@@ -1429,21 +1626,42 @@ export default function Workbench() {
           ))}
         </div>
         <div className="wk-preset-meta wk-mono">
-          <span>{activePreset.hint}</span>
-          <span className="wk-protocol">
-            <span className="wk-led is-ok" /> Python DSP · native sample rate
-          </span>
+          {STATIC_DEMO ? (
+            <span
+              className="wk-protocol"
+              title="Precomputed Python outputs bundled for GitHub Pages"
+              style={{ whiteSpace: 'nowrap' }}
+            >
+              <span className="wk-led is-ok" /> GitHub Pages Static Demo (Precomputed Python Outputs) · Download Windows .exe or run biosuite serve for full live Python/PyTorch analysis
+            </span>
+          ) : (
+            <>
+              <span>{activePreset.hint}</span>
+              <span className="wk-protocol">
+                <span className="wk-led is-ok" /> Python DSP · native sample rate
+              </span>
+            </>
+          )}
         </div>
       </div>
 
       <div className="wk-toolbar">
-        <label className="wk-tool">
+        <label
+          className="wk-tool"
+          title={STATIC_DEMO ? LOCAL_ONLY_TIP : 'Open a local WAV/FLAC recording'}
+          style={STATIC_DEMO ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+        >
           Open audio
-          <input type="file" accept=".wav,.flac,.ogg,.mp3" hidden
+          <input type="file" accept=".wav,.flac,.ogg,.mp3" hidden disabled={STATIC_DEMO}
             onChange={(event) => loadFile(event.target.files?.[0])} />
         </label>
         <ToolButton onClick={() => loadDemo('dolphin')}>96 kHz Dolphin</ToolButton>
         <ToolButton onClick={() => loadDemo('avian')}>Avian Song</ToolButton>
+        {selections.length > 0 && (
+          <ToolButton onClick={() => exportSelectionsRavenTxt(selections)} title="Export current selections as Raven Pro .txt">
+            Export Raven .txt
+          </ToolButton>
+        )}
         <span className="wk-sep" />
         <Field label="Freq max">
           <NumberField value={Math.round(view.highFreq)} min={200}
@@ -1458,11 +1676,16 @@ export default function Workbench() {
         <Slider label="dB ceiling" value={spec.ceilingDb} min={-80} max={10} step={2}
           onChange={(value) => setSpec({ ceilingDb: value })} display={`${spec.ceilingDb}`} />
         <span className="wk-grow" />
-        <ToolButton onClick={() => runDetectors()} disabled={analysisBusy}>
+        <ToolButton
+          onClick={() => runDetectors()}
+          disabled={analysisBusy || STATIC_DEMO}
+          title={STATIC_DEMO ? LOCAL_ONLY_TIP : 'Re-run Python DSP detectors on current recording'}
+        >
           {analysisBusy ? 'Detectors running…' : 'Re-run Python detectors'}
         </ToolButton>
         {projectId && <span className="wk-badge wk-badge-deploy">Deployment</span>}
-        {!projectId && <span className="wk-badge">Single-file quick mode</span>}
+        {!projectId && !STATIC_DEMO && <span className="wk-badge">Single-file quick mode</span>}
+        {STATIC_DEMO && <span className="wk-badge">Static Demo</span>}
         <span className="wk-mono wk-status-line">{status}</span>
       </div>
 

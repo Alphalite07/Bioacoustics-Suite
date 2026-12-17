@@ -2,7 +2,7 @@
 
 **Release:** `v1.2` (`1.2.0`) · **Date:** 2026-12-17 · **License:** MIT  
 **Author & Maintainer:** Anbu Saravanan ([Alphalite07](https://github.com/Alphalite07))  
-**Archive DOI:** [![DOI](https://zenodo.org/badge/DOI/[ZENODO_DOI_HERE].svg)](https://doi.org/[ZENODO_DOI_HERE]) *(replace `[ZENODO_DOI_HERE]` with the minted `10.5281/zenodo.XXXXXXX` DOI after GitHub → Zenodo archives `v1.2`)*
+**Archive DOI:** [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25317895.svg)](https://doi.org/10.5281/zenodo.25317895)
 
 ---
 

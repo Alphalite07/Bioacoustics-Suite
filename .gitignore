@@ -35,6 +35,7 @@ behavior_data/*
 *.flac
 !tests/fixtures/*.wav
 !tests/fixtures/*.flac
+!frontend/public/demo/*.wav
 __pycache__/
 .pytest_cache/
 runs/
