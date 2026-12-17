@@ -14,7 +14,7 @@ from scipy.signal import butter, find_peaks, medfilt, sosfiltfilt
 
 def _highpass(y: np.ndarray, sr: int, cutoff_hz: float) -> np.ndarray:
     nyq = 0.5 * sr
-    if cutoff_hz <= 0 or cutoff_hz >= nyq * 0.95 or len(y) < 16:
+    if sr <= 0 or cutoff_hz <= 0 or cutoff_hz >= nyq * 0.95 or len(y) <= 27:
         return y
     sos = butter(4, cutoff_hz / nyq, btype="high", analog=False, output="sos")
     out = sosfiltfilt(sos, y)
@@ -110,7 +110,7 @@ def detect_dolphin_clicks(
     """
     if sr <= 0:
         raise ValueError("Sample rate must be a positive integer.")
-    y_arr = np.asarray(y, dtype=np.float32)
+    y_arr = np.nan_to_num(np.asarray(y, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
     if y_arr.ndim > 1:
         y_arr = np.mean(y_arr, axis=0)
     if len(y_arr) < 32:
@@ -238,9 +238,17 @@ def extract_whistle_contours(
     Extract tonal dolphin signature whistle contours via high-res STFT ridge tracking
     and compute ROCCA-style whistle metrics (min/max/start/end freq, inflections, sweep shape).
     """
-    y_arr = np.asarray(y, dtype=np.float32)
+    y_arr = np.nan_to_num(np.asarray(y, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
     if y_arr.ndim > 1:
         y_arr = np.mean(y_arr, axis=0)
+    if sr <= 0 or len(y_arr) < 64:
+        return {
+            "whistle_count": 0,
+            "whistles": [],
+            "fmin_hz": float(fmin_hz),
+            "fmax_hz": float(fmax_hz),
+            "snr_percentile": float(snr_percentile),
+        }
 
     nyq = sr / 2.0
     eff_fmax = min(fmax_hz, nyq)

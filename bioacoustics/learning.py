@@ -185,12 +185,18 @@ def train_embedding_probe(
         eval_data.samples = [
             (path, train_class_indexes[eval_data.classes[target]])
             for path, target in eval_data.samples
+            if eval_data.classes[target] in train_class_indexes
         ]
-        eval_data.imgs = eval_data.samples
-        eval_data.targets = [target for _, target in eval_data.samples]
-        eval_data.classes = train_data.classes
-        eval_data.class_to_idx = train_class_indexes
-        eval_x, eval_y = _extract_embeddings(eval_data, extractor, device, batch_size)
+        if not eval_data.samples:
+            eval_split = "train"
+            eval_data = train_data
+            eval_x, eval_y = train_x, train_y
+        else:
+            eval_data.imgs = eval_data.samples
+            eval_data.targets = [target for _, target in eval_data.samples]
+            eval_data.classes = train_data.classes
+            eval_data.class_to_idx = train_class_indexes
+            eval_x, eval_y = _extract_embeddings(eval_data, extractor, device, batch_size)
 
     predicted = classifier.predict(eval_x)
     probabilities = classifier.predict_proba(eval_x)

@@ -143,18 +143,26 @@ def interpolate_transfer_function(tf_path: str | os.PathLike[str], frequencies: 
 
 def apply_bandpass(y: np.ndarray, sr: int, low_hz: float | None, high_hz: float | None,
                    order: int = 4) -> np.ndarray:
+    arr = np.asarray(y)
+    if sr <= 0 or arr.shape[0] <= 3 * (2 * order + 1):
+        return arr.copy()
     nyquist = sr / 2.0
     low = 0.0 if low_hz is None else max(0.0, float(low_hz)) / nyquist
     high = 1.0 if high_hz is None else min(1.0, float(high_hz) / nyquist)
-    if low <= 0 and high >= 1:
-        return y.copy()
-    if low <= 0:
-        sos = signal.butter(order, high, btype="lowpass", output="sos")
-    elif high >= 1:
-        sos = signal.butter(order, low, btype="highpass", output="sos")
+    if (low <= 0.0 and high >= 1.0) or high <= 0.0 or low >= 1.0 or low >= high:
+        return arr.copy()
+    if low <= 0.0:
+        sos = signal.butter(order, min(0.999, high), btype="lowpass", output="sos")
+    elif high >= 1.0:
+        sos = signal.butter(order, max(1e-6, min(0.999, low)), btype="highpass", output="sos")
     else:
-        sos = signal.butter(order, [low, high], btype="bandpass", output="sos")
-    return signal.sosfiltfilt(sos, y, axis=0)
+        lo_w = max(1e-6, min(0.998, low))
+        hi_w = max(lo_w + 1e-6, min(0.999, high))
+        if lo_w >= hi_w:
+            return arr.copy()
+        sos = signal.butter(order, [lo_w, hi_w], btype="bandpass", output="sos")
+    out = signal.sosfiltfilt(sos, arr, axis=0)
+    return out if np.isfinite(out).all() else arr.copy()
 
 
 def decimate_audio(y: np.ndarray, sr: int, target_sr: int) -> tuple[np.ndarray, int]:

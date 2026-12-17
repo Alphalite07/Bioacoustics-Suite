@@ -2,6 +2,8 @@
   "name": "bioacoustics-suite-ui",
   "private": true,
   "version": "1.2.0",
+  "author": "Anbu Saravanan <anbuvetri22@gmail.com>",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",

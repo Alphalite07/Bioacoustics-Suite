@@ -402,14 +402,24 @@ export default function Workbench() {
 
   const createSelection = useCallback(async (box) => {
     if (!samples || !audio) return
-    const durationSec = Math.max(0.002, box.endTime - box.beginTime)
+    const nyquist = audio.sampleRate / 2
+    const rawBegin = Math.min(box.beginTime, box.endTime)
+    const rawEnd = Math.max(box.beginTime, box.endTime)
+    const beginTime = Math.max(0, Math.min(audio.durationSec, rawBegin))
+    const endTime = Math.max(
+      Math.min(audio.durationSec, beginTime + 0.002),
+      Math.min(audio.durationSec, rawEnd),
+    )
+    const lowFreq = Math.max(0, Math.min(nyquist, Math.min(box.lowFreq, box.highFreq)))
+    const highFreq = Math.max(lowFreq, Math.min(nyquist, Math.max(box.lowFreq, box.highFreq)))
+    const durationSec = Math.max(0.002, endTime - beginTime)
     const selection = newSelection({
-      beginTime: box.beginTime,
-      endTime: box.endTime,
-      lowFreq: box.lowFreq,
-      highFreq: box.highFreq,
+      beginTime,
+      endTime,
+      lowFreq,
+      highFreq,
       deltaTime: durationSec,
-      deltaFreq: box.highFreq - box.lowFreq,
+      deltaFreq: highFreq - lowFreq,
     })
     setSelections((current) => [...current, selection])
     setActiveSelection(selections.length)
@@ -423,22 +433,22 @@ export default function Workbench() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             file_id: activeFileId,
-            start_sec: offset + box.beginTime,
-            end_sec: offset + box.endTime,
-            min_hz: box.lowFreq,
-            max_hz: box.highFreq,
+            start_sec: offset + beginTime,
+            end_sec: offset + endTime,
+            min_hz: lowFreq,
+            max_hz: highFreq,
           }),
         })
         const payload = await response.json()
         if (response.ok) measurement = payload
       } else {
-        const start = Math.max(0, Math.floor(box.beginTime * audio.sampleRate))
-        const end = Math.min(samples.length, Math.ceil(box.endTime * audio.sampleRate))
+        const start = Math.max(0, Math.floor(beginTime * audio.sampleRate))
+        const end = Math.min(samples.length, Math.ceil(endTime * audio.sampleRate))
         const clip = samples.slice(start, end)
         const form = new FormData()
         form.append('file', encodeWavMono(clip, audio.sampleRate), 'selection.wav')
-        form.append('min_hz', String(box.lowFreq))
-        form.append('max_hz', String(box.highFreq))
+        form.append('min_hz', String(lowFreq))
+        form.append('max_hz', String(highFreq))
         const response = await fetch('/api/measure/wav', { method: 'POST', body: form })
         const payload = await response.json()
         if (response.ok) measurement = payload
@@ -464,10 +474,10 @@ export default function Workbench() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           file_id: activeFileId,
-          start_sec: offset + box.beginTime,
-          end_sec: offset + box.endTime,
-          min_hz: box.lowFreq,
-          max_hz: box.highFreq,
+          start_sec: offset + beginTime,
+          end_sec: offset + endTime,
+          min_hz: lowFreq,
+          max_hz: highFreq,
           label: 'unlabelled',
           confidence: null,
           source: 'human',
@@ -668,14 +678,15 @@ export default function Workbench() {
   const zoomSelection = useCallback(() => {
     const selection = selections[activeSelection]
     if (!selection) return
+    const maxHz = audio ? audio.sampleRate / 2 : 250000
     setView((current) => ({
       ...current,
       startSec: Math.max(0, selection.beginTime - (selection.endTime - selection.beginTime) * 0.3),
       durationSec: Math.max(0.05, (selection.endTime - selection.beginTime) * 1.6),
       lowFreq: Math.max(0, selection.lowFreq - (selection.highFreq - selection.lowFreq) * 0.4),
-      highFreq: selection.highFreq + (selection.highFreq - selection.lowFreq) * 0.4,
+      highFreq: Math.min(maxHz, selection.highFreq + (selection.highFreq - selection.lowFreq) * 0.4),
     }))
-  }, [selections, activeSelection])
+  }, [selections, activeSelection, audio])
 
   const zoomFull = useCallback(() => {
     if (!audio) return
@@ -683,6 +694,7 @@ export default function Workbench() {
   }, [audio])
 
   const onSpectrogramZoom = useCallback(({ factor, anchorTime, anchorFreq, zoomFreq }) => {
+    const maxHz = audio ? audio.sampleRate / 2 : 250000
     setView((current) => {
       const durationSec = Math.min(600, Math.max(0.04, current.durationSec * factor))
       const ratio = (anchorTime - current.startSec) / Math.max(1e-9, current.durationSec)
@@ -692,14 +704,14 @@ export default function Workbench() {
         startSec: Math.max(0, anchorTime - ratio * durationSec),
       }
       if (zoomFreq) {
-        const span = (current.highFreq - current.lowFreq) * factor
+        const span = Math.min(maxHz, Math.max(100, (current.highFreq - current.lowFreq) * factor))
         const freqRatio = (anchorFreq - current.lowFreq) / Math.max(1e-9, current.highFreq - current.lowFreq)
-        next.lowFreq = Math.max(0, anchorFreq - freqRatio * span)
-        next.highFreq = next.lowFreq + span
+        next.lowFreq = Math.max(0, Math.min(maxHz - span, anchorFreq - freqRatio * span))
+        next.highFreq = Math.min(maxHz, next.lowFreq + span)
       }
       return next
     })
-  }, [])
+  }, [audio])
 
   const logSpecies = useCallback((label) => {
     setLoggerEntries((current) => [

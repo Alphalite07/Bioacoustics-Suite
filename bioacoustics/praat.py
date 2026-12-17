@@ -267,6 +267,7 @@ def extract_praat_features(
             y_arr = np.asarray(y, dtype=np.float32)
             if y_arr.ndim > 1:
                 y_arr = np.mean(y_arr, axis=0)
+            y_arr = np.nan_to_num(y_arr, nan=0.0, posinf=0.0, neginf=0.0)
             y_arr, full_duration = _select_peak_window(y_arr, int(sr), max_sec=max_window_sec)
             min_samples = int(sr * max(0.08, 3.2 / profile.praat_pitch_floor))
             if len(y_arr) < min_samples:

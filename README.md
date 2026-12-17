@@ -178,6 +178,7 @@ Keyboard shortcuts in the workstation: **← / →** step through the selected i
 | [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md) | Examiner guide: environment, validation proof, public dataset download, real-data evaluation and bundle verification |
 | [docs/REFERENCES.bib](docs/REFERENCES.bib) | BibTeX library for every reference used by the project |
 | [CITATION.cff](CITATION.cff) | Software citation metadata and upstream references |
+| [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) | Release notes for v1.2 with validation summary and Zenodo DOI placeholder |
 | [CHANGELOG.md](CHANGELOG.md) | Release history from v1.0 to v1.2 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, checks, and how to add a detector or preset |
 
@@ -222,7 +223,7 @@ Example run on four NOAA SanctSound 15-minute recordings (60 s analyzed per file
 
 The Watkins Marine Mammal Sound Database (`https://cis.whoi.edu/science/B/whalesounds/index.cfm`) is the companion source. Its site showed an "under maintenance" page on 2026-12-12, so this example used SanctSound. Cite Watkins as *Watkins Marine Mammal Sound Database / New Bedford Whaling Museum* (`www.whalingmuseum.org`), doi:10.1121/2.0000358.
 
-By default it uses deterministic 96 kHz mixed click/buzz/whistle scenes at 20, 10, 5, 0, and -5 dB SNR, writing JSON, Markdown, and LaTeX tables to `benchmarks/`. For a real dataset and Raven Pro TSV:
+By default it uses deterministic 96 kHz mixed click/buzz/whistle scenes at 20, 10, 5, 0, -5, and -10 dB SNR, writing JSON, Markdown, and LaTeX tables to `benchmarks/`. For a real dataset and Raven Pro TSV:
 
 ```bash
 biosuite benchmark --mode real --input-dir path/to/recordings --ground-truth path/to/selections.txt --output-dir benchmarks
@@ -394,12 +395,12 @@ and the methods it implements. The BibTeX entry below is also in
 
 ```bibtex
 @software{bioacoustics_suite_v1_2,
-  author  = {{Alphalite07}},
+  author  = {Saravanan, Anbu},
   title   = {Bioacoustics Suite},
   version = {1.2.0},
   year    = {2026},
   url     = {https://github.com/Alphalite07/Bioacoustics-Suite},
-  note    = {MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
+  note    = {GitHub: Alphalite07. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
 }
 ```
 
@@ -429,4 +430,4 @@ builds on.
 
 ## License & Citation
 
-Released under the [MIT License](LICENSE). See [CITATION.cff](CITATION.cff) if using this software in academic publications. Current release: **v1.2** (semver `1.2.0`).
+Released under the [MIT License](LICENSE). Author and maintainer: **Anbu Saravanan** ([Alphalite07](https://github.com/Alphalite07)). See [CITATION.cff](CITATION.cff) if using this software in academic publications. Current release: **v1.2** (semver `1.2.0`).

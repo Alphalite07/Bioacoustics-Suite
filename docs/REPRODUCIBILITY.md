@@ -99,7 +99,7 @@ biosuite validate --output-dir benchmarks
 | :--- | :--- |
 | `benchmarks/validation_proof.json` | Every measurement, error, tolerance and verdict |
 | `benchmarks/validation_proof.md` | Table for the appendix |
-| `benchmarks/validation_proof.tex` | LaTeX table (`booktabs`) ready for `\\input` |
+| `benchmarks/validation_proof.tex` | LaTeX table (`booktabs`) ready for `\input` |
 
 A run where any error exceeds its tolerance exits with a failing status and
 `"all_passed": false` in the JSON. Tolerances: 0.05 dB (SPL), 50 Hz (peak
@@ -156,10 +156,9 @@ You can also request files with the NCEI Passive Acoustic Data map
 (`https://www.ncei.noaa.gov/maps/passive-acoustic-data/`). The project-level
 collection DOI is doi:10.25921/PF0H-SQ72.
 
-SanctSound deployments record at 48 kHz or lower; they are useful for detector
-and index behaviour but do not exercise the ultrasonic band. Use a 96–192 kHz
-hydrophone recording (or the built-in Triton/PAMGuard presets) for Nyquist
-checks.
+Some SanctSound deployments record at 48 kHz while others (such as HI01) record
+at 96 kHz; use a 96–192 kHz hydrophone recording (or the built-in Triton/PAMGuard
+presets) for ultrasonic Nyquist checks.
 
 ---
 

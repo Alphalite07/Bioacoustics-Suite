@@ -22,6 +22,7 @@ export class PlaybackEngine {
     this.offsetSec = 0
     this.rate = 1
     this.durationSec = 0
+    this.rateScale = 1
     this.onEnded = null
     this.onTime = null
     this.raf = null
@@ -39,12 +40,23 @@ export class PlaybackEngine {
 
   load(channels, sampleRate) {
     const context = this.ensureContext()
-    const channelCount = channels.length
-    const frames = channels[0]?.length || 0
-    const buffer = context.createBuffer(Math.max(1, channelCount), Math.max(1, frames), sampleRate)
-    for (let c = 0; c < channelCount; c += 1) buffer.copyToChannel(channels[c], c)
+    const channelCount = Math.max(1, channels.length)
+    const frames = Math.max(1, channels[0]?.length || 0)
+    let buffer
+    let rateScale = 1
+    try {
+      buffer = context.createBuffer(channelCount, frames, sampleRate)
+    } catch {
+      // Chromium rejects extreme ultrasonic sample rates (> 384 kHz) in AudioBuffer;
+      // fall back to a supported rate and preserve timing via rateScale.
+      const fallbackRate = Math.max(8000, Math.min(384000, context.sampleRate || 48000))
+      buffer = context.createBuffer(channelCount, frames, fallbackRate)
+      rateScale = sampleRate / fallbackRate
+    }
+    for (let c = 0; c < channels.length; c += 1) buffer.copyToChannel(channels[c], c)
     this.buffer = buffer
-    this.durationSec = buffer.duration
+    this.rateScale = rateScale
+    this.durationSec = frames / Math.max(1, sampleRate)
     return buffer
   }
 
@@ -74,15 +86,20 @@ export class PlaybackEngine {
   }
 
   // Raven Pro style bandpass: hear only the frequencies inside the active
-  // selection. The centre is shifted by the time-expansion rate so a
-  // 0.1x slowed 40 kHz click still lands in the audible range.
+  // selection. Both band edges are shifted by the time-expansion rate so a
+  // 0.1x slowed 40 kHz click keeps the right center frequency and Q.
   setBandFilter(lowHz, highHz, rate = 1) {
-    if (!this.filter) return
-    const low = Math.max(1, Number(lowHz) || 0)
-    const high = Math.max(low + 1, Number(highHz) || 0)
-    const center = Math.sqrt(low * high) * rate
-    this.filter.frequency.value = Math.min(this.context.sampleRate * 0.49, Math.max(20, center))
-    this.filter.Q.value = Math.max(0.3, Math.min(20, center / (high - low)))
+    if (!this.filter || !this.context) return
+    const safeRate = Math.max(0.01, Number(rate) || 1)
+    const maxAudioHz = Math.max(40, this.context.sampleRate * 0.49)
+    const low = Math.max(1, (Number(lowHz) || 0) * safeRate)
+    const high = Math.max(low + 1, (Number(highHz) || 0) * safeRate)
+    const clampedLow = Math.min(maxAudioHz - 1, low)
+    const clampedHigh = Math.min(maxAudioHz, Math.max(clampedLow + 1, high))
+    const center = Math.min(maxAudioHz, Math.max(20, Math.sqrt(clampedLow * clampedHigh)))
+    const bandwidth = Math.max(1, clampedHigh - clampedLow)
+    this.filter.frequency.value = center
+    this.filter.Q.value = Math.max(0.3, Math.min(20, center / bandwidth))
   }
 
   play({ startSec = 0, endSec = null, rate = 1, loop = false, channelMode = 'mix', band = null } = {}) {
@@ -92,7 +109,8 @@ export class PlaybackEngine {
     if (context.state === 'suspended') context.resume()
     const source = context.createBufferSource()
     source.buffer = this.buffer
-    source.playbackRate.value = rate
+    const scale = this.rateScale || 1
+    source.playbackRate.value = rate * scale
     if (band && Number(band.highHz) > Number(band.lowHz)) {
       const filter = context.createBiquadFilter()
       filter.type = 'bandpass'
@@ -105,20 +123,22 @@ export class PlaybackEngine {
     }
     this.rate = rate
     this.loop = loop
-    const start = Math.max(0, Math.min(this.buffer.duration - 0.001, startSec))
-    const end = endSec != null ? Math.min(this.buffer.duration, endSec) : this.buffer.duration
+    const start = Math.max(0, Math.min(this.durationSec - 0.001, startSec))
+    const end = endSec != null ? Math.min(this.durationSec, endSec) : this.durationSec
     this.playFrom = start
     this.playTo = end
     this.startedAt = context.currentTime
     this.offsetSec = start
     this.channelMode = channelMode
-    if (loop && end > start) {
+    const bufStart = start * scale
+    const bufEnd = end * scale
+    if (loop && bufEnd > bufStart) {
       source.loop = true
-      source.loopStart = start
-      source.loopEnd = end
-      source.start(0, start)
+      source.loopStart = bufStart
+      source.loopEnd = bufEnd
+      source.start(0, bufStart)
     } else {
-      source.start(0, start, Math.max(0.01, end - start))
+      source.start(0, bufStart, Math.max(0.01, bufEnd - bufStart))
     }
     source.onended = () => {
       if (this.source === source) this.onEnded?.()

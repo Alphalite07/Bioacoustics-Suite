@@ -276,7 +276,12 @@ export function SpectrogramPlot({
     scratch.getContext('2d').putImageData(image, 0, 0)
     context.imageSmoothingEnabled = true
     context.imageSmoothingQuality = 'high'
-    context.drawImage(scratch, left, top, right - left, bottom - top)
+    const tileFmax = Math.max(1e-9, tile.fmax || view.highFreq)
+    const lowFrac = Math.max(0, Math.min(1, view.lowFreq / tileFmax))
+    const highFrac = Math.max(lowFrac, Math.min(1, view.highFreq / tileFmax))
+    const sy = (1 - highFrac) * tile.bins
+    const sh = Math.max(1, (highFrac - lowFrac) * tile.bins)
+    context.drawImage(scratch, 0, sy, tile.columns, sh, left, top, right - left, bottom - top)
     context.imageSmoothingEnabled = false
 
     const xOf = (timeSec) => left + ((timeSec - view.startSec) / Math.max(1e-9, view.durationSec)) * (right - left)
@@ -347,13 +352,17 @@ export function SpectrogramPlot({
         context.strokeStyle = selection.status === 'accepted' ? '#16a34a'
           : selection.status === 'rejected' ? '#9ca3af' : pal.selection
         context.lineWidth = 1.5
-        context.strokeRect(x1, y1, x2 - x1, y1 - y2)
+        const rx = Math.min(x1, x2)
+        const ry = Math.min(y1, y2)
+        const rw = Math.abs(x2 - x1)
+        const rh = Math.abs(y1 - y2)
+        context.strokeRect(rx, ry, rw, rh)
         context.fillStyle = selection.status === 'accepted' ? '#16a34a'
           : selection.status === 'rejected' ? '#9ca3af' : pal.selection
         context.font = SMALL
         context.textAlign = 'left'
         context.textBaseline = 'bottom'
-        context.fillText(`#${index + 1}`, x1 + 2, y1 - 2)
+        context.fillText(`#${index + 1}`, rx + 2, ry - 2)
       })
     }
 
@@ -364,7 +373,7 @@ export function SpectrogramPlot({
       const y2 = yOf(Math.max(drag.lowFreq, drag.highFreq))
       context.strokeStyle = pal.accent
       context.setLineDash([5, 4])
-      context.strokeRect(x1, y1, x2 - x1, y2 - y1)
+      context.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y1 - y2))
       context.setLineDash([])
     }
 
@@ -692,7 +701,7 @@ export function LtsaPlot({
       onMouseDown={(event) => {
         const point = pointFor(event)
         if (event.shiftKey) {
-          setDrag({ startSec: point.timeSec, durationSec: 0 })
+          setDrag({ anchorSec: point.timeSec, startSec: point.timeSec, durationSec: 0 })
         } else {
           onPick?.(point.timeSec)
         }
@@ -700,8 +709,9 @@ export function LtsaPlot({
       onMouseMove={(event) => {
         if (!drag) return
         const point = pointFor(event)
-        const startSec = Math.min(drag.startSec, point.timeSec)
-        setDrag({ startSec, durationSec: Math.abs(point.timeSec - drag.startSec) })
+        const anchor = drag.anchorSec ?? drag.startSec
+        const startSec = Math.min(anchor, point.timeSec)
+        setDrag({ anchorSec: anchor, startSec, durationSec: Math.abs(point.timeSec - anchor) })
       }}
       onMouseUp={() => {
         if (drag && drag.durationSec > 0.05) onViewportChange?.(drag)
@@ -732,9 +742,11 @@ export function BTDisplay({
     context.fillRect(left, top, right - left, bottom - top)
     for (const click of clicks) {
       const x = left + (click.timeSec / Math.max(1e-9, durationSec)) * (right - left)
-      const value = bearingMode === 'tdoa' ? (click.bearingDeg ?? 90) : Math.min(1, click.amplitude * 4)
+      const value = bearingMode === 'tdoa'
+        ? Math.max(-90, Math.min(90, click.bearingDeg ?? 0))
+        : Math.min(1, click.amplitude * 4)
       const y = bearingMode === 'tdoa'
-        ? bottom - (value / 180) * (bottom - top)
+        ? bottom - ((value + 90) / 180) * (bottom - top)
         : bottom - value * (bottom - top)
       if (x < left || x > right) continue
       context.fillStyle = BAND_COLORS[click.band] || BAND_COLORS.Unclassified
@@ -748,9 +760,11 @@ export function BTDisplay({
     }
     if (selectedClick) {
       const x = left + (selectedClick.timeSec / Math.max(1e-9, durationSec)) * (right - left)
-      const value = bearingMode === 'tdoa' ? (selectedClick.bearingDeg ?? 90) : Math.min(1, selectedClick.amplitude * 4)
+      const value = bearingMode === 'tdoa'
+        ? Math.max(-90, Math.min(90, selectedClick.bearingDeg ?? 0))
+        : Math.min(1, selectedClick.amplitude * 4)
       const y = bearingMode === 'tdoa'
-        ? bottom - (value / 180) * (bottom - top)
+        ? bottom - ((value + 90) / 180) * (bottom - top)
         : bottom - value * (bottom - top)
       context.strokeStyle = '#f8fafc'
       context.lineWidth = 1.5
@@ -769,7 +783,7 @@ export function BTDisplay({
     drawAxes(context, {
       width, height: heightPx, pal,
       xMin: 0, xMax: durationSec,
-      yMin: 0, yMax: bearingMode === 'tdoa' ? 180 : 1,
+      yMin: bearingMode === 'tdoa' ? -90 : 0, yMax: bearingMode === 'tdoa' ? 90 : 1,
       xLabel: 'Time (s)', yLabel: bearingMode === 'tdoa' ? 'Bearing (deg)' : 'Norm. amplitude',
       xFormatter: (value) => value.toFixed(1),
       yFormatter: (value) => (bearingMode === 'tdoa' ? value.toFixed(0) : value.toFixed(2)),
@@ -818,11 +832,13 @@ export function BTDisplay({
         const rect = event.currentTarget.getBoundingClientRect()
         const { left, right, top, bottom } = plotRect(rect.width, rect.height)
         const timeSec = ((event.clientX - rect.left - left) / Math.max(1, right - left)) * durationSec
-        const bearing = 180 - ((event.clientY - rect.top - top) / Math.max(1, bottom - top)) * 180
+        const bearing = 90 - ((event.clientY - rect.top - top) / Math.max(1, bottom - top)) * 180
         let best = null
         let bestScore = Infinity
         for (const click of clicks) {
-          const value = bearingMode === 'tdoa' ? (click.bearingDeg ?? 90) : Math.min(1, click.amplitude * 4) * 180
+          const value = bearingMode === 'tdoa'
+            ? Math.max(-90, Math.min(90, click.bearingDeg ?? 0))
+            : Math.min(1, click.amplitude * 4) * 180 - 90
           const score = Math.abs(click.timeSec - timeSec) * 20 + Math.abs(value - bearing)
           if (score < bestScore) {
             bestScore = score

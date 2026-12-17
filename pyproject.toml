@@ -3,6 +3,13 @@ name = "bioacoustics-suite"
 version = "1.2.0"
 description = "Marine and ultrasonic passive acoustic monitoring workbench."
 readme = "README.md"
+license = {text = "MIT"}
+authors = [
+  {name = "Anbu Saravanan", email = "anbuvetri22@gmail.com"},
+]
+maintainers = [
+  {name = "Anbu Saravanan", email = "anbuvetri22@gmail.com"},
+]
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115.0",

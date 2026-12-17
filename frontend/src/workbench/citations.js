@@ -410,11 +410,11 @@ export const PROJECT_BIBTEX = String.raw`% References for Bioacoustics Suite v1.
 }
 
 @software{bioacoustics_suite_v1_2,
-  author       = {{Alphalite07}},
+  author       = {Saravanan, Anbu},
   title        = {Bioacoustics Suite},
   version      = {1.2.0},
   year         = {2026},
   url          = {https://github.com/Alphalite07/Bioacoustics-Suite},
-  note         = {MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
+  note         = {GitHub: Alphalite07. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
 }
 `

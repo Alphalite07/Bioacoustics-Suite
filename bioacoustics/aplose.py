@@ -96,13 +96,14 @@ def compute_aplose_spectrogram(
     }
 
 
-def _campaign_path(campaign: str, base_dir: str = ANNOTATIONS_DIR) -> str:
-    os.makedirs(base_dir, exist_ok=True)
-    return os.path.join(base_dir, f"{_safe_name(campaign)}.json")
+def _campaign_path(campaign: str, base_dir: Optional[str] = None) -> str:
+    resolved = base_dir or ANNOTATIONS_DIR
+    os.makedirs(resolved, exist_ok=True)
+    return os.path.join(resolved, f"{_safe_name(campaign)}.json")
 
 
 def load_campaign_annotations(
-    campaign: str = "default_campaign", base_dir: str = ANNOTATIONS_DIR
+    campaign: str = "default_campaign", base_dir: Optional[str] = None
 ) -> list[dict[str, Any]]:
     path = _campaign_path(campaign, base_dir=base_dir)
     if not os.path.exists(path):
@@ -113,20 +114,23 @@ def load_campaign_annotations(
 
 
 def save_campaign_annotations(
-    campaign: str, annotations: list[dict[str, Any]], base_dir: str = ANNOTATIONS_DIR
+    campaign: str, annotations: list[dict[str, Any]], base_dir: Optional[str] = None
 ) -> str:
     path = _campaign_path(campaign, base_dir=base_dir)
-    with open(path, "w", encoding="utf-8") as f:
+    tmp_path = f"{path}.{uuid.uuid4().hex[:8]}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(annotations, f, indent=2)
+    os.replace(tmp_path, path)
     return path
 
 
-def list_campaigns(base_dir: str = ANNOTATIONS_DIR) -> list[str]:
-    if not os.path.isdir(base_dir):
+def list_campaigns(base_dir: Optional[str] = None) -> list[str]:
+    resolved = base_dir or ANNOTATIONS_DIR
+    if not os.path.isdir(resolved):
         return ["default_campaign"]
     names = [
         os.path.splitext(f)[0]
-        for f in sorted(os.listdir(base_dir))
+        for f in sorted(os.listdir(resolved))
         if f.lower().endswith(".json")
     ]
     return names or ["default_campaign"]
@@ -147,7 +151,7 @@ def add_annotation(
     confidence: int = 5,
     status: str = "pending",
     comment: str = "",
-    base_dir: str = ANNOTATIONS_DIR,
+    base_dir: Optional[str] = None,
 ) -> dict[str, Any]:
     """Append an APLOSE-compatible annotation entry to a campaign."""
     items = load_campaign_annotations(campaign, base_dir=base_dir)
@@ -187,7 +191,7 @@ def update_annotation_status(
     phase: Optional[str] = None,
     confidence: Optional[int] = None,
     comment: Optional[str] = None,
-    base_dir: str = ANNOTATIONS_DIR,
+    base_dir: Optional[str] = None,
 ) -> dict[str, Any]:
     items = load_campaign_annotations(campaign, base_dir=base_dir)
     for item in items:
@@ -208,7 +212,7 @@ def update_annotation_status(
 
 
 def delete_annotation(
-    campaign: str, ann_id: str, base_dir: str = ANNOTATIONS_DIR
+    campaign: str, ann_id: str, base_dir: Optional[str] = None
 ) -> bool:
     items = load_campaign_annotations(campaign, base_dir=base_dir)
     new_items = [it for it in items if it["id"] != ann_id]

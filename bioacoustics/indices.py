@@ -22,7 +22,8 @@ DEFAULT_BANDS_HZ = (1000.0, 2000.0, 11000.0)
 def _spectrogram(y: np.ndarray, sample_rate: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     mono = np.asarray(y, dtype=np.float64)
     if mono.ndim == 2:
-        mono = np.mean(mono, axis=1)
+        axis = 0 if mono.shape[0] <= 16 and mono.shape[0] < mono.shape[1] else 1
+        mono = np.mean(mono, axis=axis)
     mono = mono[np.isfinite(mono)]
     if mono.size < 32 or sample_rate <= 0:
         raise ValueError("Audio slice is too short for a soundscape index.")
@@ -146,6 +147,19 @@ def compute_indices(
     band_power_hz = high - low
     if band_power_hz <= 0:
         raise ValueError("Recording sample rate is too low for soundscape indices.")
+    if float(np.ptp(mono)) < 1e-12:
+        return {
+            "aci": 0.0,
+            "adi": 0.0,
+            "aei": 0.0,
+            "bio": 0.0,
+            "ndsi": 0.0,
+            "band_hz": [round(low, 1), round(high, 1)],
+            "duration_sec": round(mono.size / float(sample_rate), 4),
+            "sample_rate": int(sample_rate),
+            "nperseg": int(min(1024, mono.size)),
+            "settings": dict(settings or {}),
+        }
     return {
         "aci": round(acoustic_complexity_index(magnitude), 6),
         "adi": round(acoustic_diversity_index(freqs, magnitude, low_hz=low, high_hz=high), 6),

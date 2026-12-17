@@ -8,7 +8,8 @@ def detect_impulses(y: np.ndarray, sr: int, low_hz: float = 5000.0,
                     high_hz: float | None = None, threshold_sigma: float = 6.0) -> dict:
     y = np.asarray(y, dtype=np.float64)
     if y.ndim > 1:
-        y = np.mean(y, axis=1)
+        axis = 0 if y.shape[0] <= 16 and y.shape[0] < y.shape[1] else 1
+        y = np.mean(y, axis=axis)
     if sr <= 0 or y.ndim != 1 or len(y) < 64 or not np.all(np.isfinite(y)):
         raise ValueError("Audio must be a finite mono signal with at least 64 samples.")
     nyquist = sr / 2.0
@@ -18,7 +19,7 @@ def detect_impulses(y: np.ndarray, sr: int, low_hz: float = 5000.0,
         raise ValueError("Bandpass cutoffs must satisfy 0 < low_hz < high_hz < Nyquist.")
     if not np.isfinite(threshold_sigma) or threshold_sigma <= 0:
         raise ValueError("threshold_sigma must be a finite positive value.")
-    sos = signal.butter(4, [max(1.0, low_hz) / nyquist, high_hz / nyquist],
+    sos = signal.butter(4, [low_hz / nyquist, high_hz / nyquist],
                         btype="bandpass", output="sos")
     filtered = signal.sosfiltfilt(sos, y)
     analytic = np.abs(signal.hilbert(filtered))

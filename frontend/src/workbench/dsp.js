@@ -193,7 +193,7 @@ export function computeSpectrogram(samples, sampleRate, options = {}) {
   const columns = Math.max(1, Math.min(maxFrames, Math.floor((available - size) / hopBase) + 1))
   const hop = columns > maxFrames ? hopBase : Math.max(hopBase, Math.floor((available - size) / Math.max(1, columns - 1)))
   const usableColumns = Math.max(1, Math.min(columns, Math.floor((available - size) / hop) + 1))
-  const bins = Math.floor((size * fmax) / nyquist) + 1
+  const bins = Math.min(size / 2 + 1, Math.floor(((size / 2) * fmax) / nyquist) + 1)
   const db = new Float32Array(usableColumns * bins)
   const fft = createFFT(size)
   const win = windowFor(size, windowName)
@@ -251,7 +251,7 @@ export function spectrumAt(samples, sampleRate, timeSec, options = {}) {
   const { re: rr, im: ii } = fft(re, im)
   const nyquist = sampleRate / 2
   const fmax = Math.min(maxFreq || nyquist, nyquist)
-  const bins = Math.floor((size * fmax) / nyquist) + 1
+  const bins = Math.min(size / 2 + 1, Math.floor(((size / 2) * fmax) / nyquist) + 1)
   const freqs = new Float32Array(bins)
   const power = new Float32Array(bins)
   for (let bin = 0; bin < bins; bin += 1) {

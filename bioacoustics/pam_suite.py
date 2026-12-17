@@ -29,8 +29,16 @@ def calibrate_spl_db(
     y_arr = np.asarray(y, dtype=np.float64)
     if y_arr.ndim > 1:
         y_arr = np.mean(y_arr, axis=0)
+    y_arr = y_arr[np.isfinite(y_arr)]
     if y_arr.size == 0:
-        return {"spl_rms_db": 0.0, "spl_peak_db": 0.0, "sel_db": 0.0, "dbfs_rms": -120.0}
+        return {
+            "dbfs_rms": -120.0,
+            "spl_rms_db": 0.0,
+            "spl_peak_db": 0.0,
+            "sel_db": 0.0,
+            "sensitivity_dbv": float(sensitivity_dbv),
+            "preamp_gain_db": float(preamp_gain_db),
+        }
 
     v_sig = y_arr * float(v_peak)
     v_rms = float(np.sqrt(np.mean(v_sig**2)))
@@ -77,7 +85,7 @@ def detect_baleen_moans(
     if hi <= lo + 10.0:
         hi = min(nyq * 0.92, lo + 200.0)
 
-    if len(y_arr) > 32 and hi < nyq * 0.95:
+    if len(y_arr) > 27 and 0.0 < lo < hi < nyq * 0.98:
         sos = butter(4, [lo / nyq, hi / nyq], btype="band", analog=False, output="sos")
         y_filt = sosfiltfilt(sos, y_arr).astype(np.float32)
         if not np.isfinite(y_filt).all():
@@ -293,9 +301,21 @@ def estimate_tdoa_bearing(
             "note": "Need at least 2 channels for TDOA.",
         }
 
-    ch0 = arr[0] - np.mean(arr[0])
-    ch1 = arr[1] - np.mean(arr[1])
+    ch0 = np.nan_to_num(arr[0], nan=0.0, posinf=0.0, neginf=0.0)
+    ch1 = np.nan_to_num(arr[1], nan=0.0, posinf=0.0, neginf=0.0)
+    ch0 = ch0 - np.mean(ch0)
+    ch1 = ch1 - np.mean(ch1)
     n = len(ch0)
+    if n < 2 or sr <= 0 or float(np.max(np.abs(ch0))) < 1e-12 or float(np.max(np.abs(ch1))) < 1e-12:
+        return {
+            "stereo_available": True,
+            "channels": int(arr.shape[0]),
+            "tdoa_ms": 0.0,
+            "bearing_deg": 0.0,
+            "confidence": 0.0,
+            "mic_spacing_m": float(mic_spacing_m),
+            "speed_of_sound_mps": float(speed_of_sound_mps),
+        }
     n_fft = 1 << (2 * n - 1).bit_length()
     n_fft = min(n_fft, 1 << 19)
 
@@ -317,7 +337,7 @@ def estimate_tdoa_bearing(
     ratio = max(-1.0, min(1.0, (tdoa_sec * float(speed_of_sound_mps)) / max(1e-4, float(mic_spacing_m))))
     bearing_deg = math.degrees(math.asin(ratio))
     med_cc = float(np.median(np.abs(cc_shifted))) + 1e-9
-    conf = min(1.0, round(float(cc_shifted[peak_idx]) / (med_cc * 10.0), 3))
+    conf = max(0.0, min(1.0, round(float(cc_shifted[peak_idx]) / (med_cc * 10.0), 3)))
 
     return {
         "stereo_available": True,
@@ -333,12 +353,14 @@ def estimate_tdoa_bearing(
 def compute_extended_soundscape_indices(y: np.ndarray, sr: int) -> dict[str, Any]:
     """Compute ecoacoustic indices: ACI, Ht, Hf, BI, plus NDSI, ADI, and AEI."""
     base = compute_soundscape_indices(y, sr)
-    y_arr = np.asarray(y, dtype=np.float32)
+    y_arr = np.nan_to_num(np.asarray(y, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
     if y_arr.ndim > 1:
         y_arr = np.mean(y_arr, axis=0)
+    if sr <= 0 or len(y_arr) < 32 or float(np.ptp(y_arr)) < 1e-12:
+        return {**base, "ndsi": 0.0, "adi": 0.0, "aei": 0.0}
 
-    n_fft = 1024
-    S = np.abs(librosa.stft(y_arr, n_fft=n_fft, hop_length=512)) + 1e-12
+    n_fft = min(1024, max(32, 1 << (len(y_arr).bit_length() - 1)))
+    S = np.abs(librosa.stft(y_arr, n_fft=n_fft, hop_length=max(1, n_fft // 2))) + 1e-12
     freqs = librosa.fft_frequencies(sr=sr, n_fft=n_fft)
     psd = np.mean(S**2, axis=1)
 

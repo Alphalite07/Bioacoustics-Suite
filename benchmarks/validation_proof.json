@@ -151,7 +151,7 @@
       "notes": "Not a pass/fail accuracy check: it records throughput and peak traced memory.",
       "passed": true,
       "peak_memory_mb": 122.44,
-      "real_time_factor": 35.867,
+      "real_time_factor": 37.546,
       "rows": [
         {
           "error": 0,
@@ -169,13 +169,13 @@
           "error": null,
           "expected": null,
           "label": "wall-clock runtime (s)",
-          "measured": 5.019
+          "measured": 4.794
         },
         {
           "error": null,
           "expected": null,
           "label": "real-time factor (audio / runtime)",
-          "measured": 35.867
+          "measured": 37.546
         },
         {
           "error": null,
@@ -204,10 +204,10 @@
     "python": "3.11.9",
     "scipy": "1.17.1"
   },
-  "generated_at_utc": "2026-12-12T21:15:37.487806+00:00",
+  "generated_at_utc": "2026-12-17T06:30:05.696208+00:00",
   "scalability": {
     "peak_memory_mb": 122.44,
-    "real_time_factor": 35.867
+    "real_time_factor": 37.546
   },
   "tolerances": {
     "bearing_deg": 2.0,
