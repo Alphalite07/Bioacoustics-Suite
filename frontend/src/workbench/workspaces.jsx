@@ -280,76 +280,89 @@ export function DeploymentTimeline({ wb, canvasRef }) {
   React.useEffect(() => {
     const canvas = canvasRef?.current
     if (!canvas || !files.length) return
-    const width = 760
-    const height = 138
-    const dpr = Math.min(2, window.devicePixelRatio || 1)
-    canvas.width = Math.round(width * dpr)
-    canvas.height = Math.round(height * dpr)
-    const ctx = canvas.getContext('2d')
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    const palette = wb.palette || {}
-    ctx.fillStyle = palette.bg || '#ffffff'
-    ctx.fillRect(0, 0, width, height)
-    const left = 36
-    const right = width - 10
-    const top = 14
-    const bottom = height - 24
-    const maxClicks = Math.max(1, ...files.map((file) => file.click_count || 0))
-    const slot = (right - left) / Math.max(1, files.length)
-    ctx.strokeStyle = palette.grid || '#e4e4e7'
-    ctx.lineWidth = 1
-    ctx.beginPath()
-    ctx.moveTo(left, top)
-    ctx.lineTo(left, bottom)
-    ctx.lineTo(right, bottom)
-    ctx.stroke()
-    ctx.font = '9px monospace'
-    ctx.fillStyle = palette.muted || '#71717a'
-    ctx.fillText(String(maxClicks), 4, top + 8)
-    ctx.fillText('0', 4, bottom)
-    files.forEach((file, index) => {
-      const x = left + index * slot
-      const barWidth = Math.max(1.5, slot * 0.62)
-      const clicks = file.click_count || 0
-      const barHeight = (clicks / maxClicks) * (bottom - top - 8)
-      ctx.fillStyle = palette.accent || '#0f766e'
-      ctx.globalAlpha = 0.75
-      ctx.fillRect(x + (slot - barWidth) / 2, bottom - barHeight, barWidth, barHeight)
-      ctx.globalAlpha = 1
-      if (file.buzz_count) {
-        ctx.fillStyle = palette.selection || '#b91c1c'
-        const capHeight = Math.max(2, Math.min(barHeight, (file.buzz_count / maxClicks) * (bottom - top - 8)))
-        ctx.fillRect(x + (slot - barWidth) / 2, bottom - barHeight - capHeight - 1, barWidth, capHeight)
-      }
-      if (files.length <= 20 || index % Math.ceil(files.length / 20) === 0) {
-        ctx.fillStyle = palette.muted || '#71717a'
-        ctx.fillText(String(file.order ?? index + 1), x + 1, bottom + 11)
-      }
-    })
-    const aciValues = files.map((file) => (file.aci == null ? null : file.aci))
-    const finiteAci = aciValues.filter((value) => value != null)
-    if (finiteAci.length > 1) {
-      const aciMax = Math.max(...finiteAci) || 1
-      ctx.strokeStyle = palette.ink || '#18181b'
-      ctx.globalAlpha = 0.55
+    const drawTimeline = () => {
+      const rect = canvas.getBoundingClientRect()
+      const width = Math.max(320, Math.round(rect.width || 760))
+      const height = 128
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      canvas.width = Math.round(width * dpr)
+      canvas.height = Math.round(height * dpr)
+      const ctx = canvas.getContext('2d')
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      const palette = wb.palette || {}
+      ctx.fillStyle = palette.bg || '#ffffff'
+      ctx.fillRect(0, 0, width, height)
+      const left = 40
+      const right = width - 16
+      const top = 14
+      const bottom = height - 28
+      const maxClicks = Math.max(1, ...files.map((file) => file.click_count || 0))
+      const slot = (right - left) / Math.max(1, files.length)
+      ctx.strokeStyle = palette.grid || '#e4e4e7'
+      ctx.lineWidth = 1
       ctx.beginPath()
-      let started = false
-      aciValues.forEach((value, index) => {
-        if (value == null) return
-        const x = left + index * slot + slot / 2
-        const y = bottom - (value / aciMax) * (bottom - top - 8)
-        if (!started) {
-          ctx.moveTo(x, y)
-          started = true
-        } else {
-          ctx.lineTo(x, y)
+      ctx.moveTo(left, top)
+      ctx.lineTo(left, bottom)
+      ctx.lineTo(right, bottom)
+      ctx.stroke()
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+      ctx.fillStyle = palette.muted || '#71717a'
+      ctx.textAlign = 'right'
+      ctx.fillText(String(maxClicks), left - 6, top + 8)
+      ctx.fillText('0', left - 6, bottom)
+      ctx.textAlign = 'left'
+      files.forEach((file, index) => {
+        const x = left + index * slot
+        const barWidth = Math.min(48, Math.max(2, slot * 0.55))
+        const barX = x + (slot - barWidth) / 2
+        const clicks = file.click_count || 0
+        const barHeight = (clicks / maxClicks) * (bottom - top - 8)
+        ctx.fillStyle = palette.accent || '#0f766e'
+        ctx.globalAlpha = 0.8
+        ctx.fillRect(barX, bottom - barHeight, barWidth, barHeight)
+        ctx.globalAlpha = 1
+        if (file.buzz_count) {
+          ctx.fillStyle = palette.selection || '#b91c1c'
+          const capHeight = Math.max(2, Math.min(barHeight, (file.buzz_count / maxClicks) * (bottom - top - 8)))
+          ctx.fillRect(barX, bottom - barHeight - capHeight - 1, barWidth, capHeight)
+        }
+        if (files.length <= 20 || index % Math.ceil(files.length / 20) === 0) {
+          ctx.fillStyle = palette.muted || '#71717a'
+          ctx.textAlign = 'center'
+          const shortLabel = files.length === 1 ? (file.filename || '1') : String(file.order ?? index + 1)
+          ctx.fillText(shortLabel, x + slot / 2, bottom + 12)
+          ctx.textAlign = 'left'
         }
       })
-      ctx.stroke()
-      ctx.globalAlpha = 1
+      const aciValues = files.map((file) => (file.aci == null ? null : file.aci))
+      const finiteAci = aciValues.filter((value) => value != null)
+      if (finiteAci.length > 1) {
+        const aciMax = Math.max(...finiteAci) || 1
+        ctx.strokeStyle = palette.ink || '#18181b'
+        ctx.globalAlpha = 0.55
+        ctx.beginPath()
+        let started = false
+        aciValues.forEach((value, index) => {
+          if (value == null) return
+          const x = left + index * slot + slot / 2
+          const y = bottom - (value / aciMax) * (bottom - top - 8)
+          if (!started) {
+            ctx.moveTo(x, y)
+            started = true
+          } else {
+            ctx.lineTo(x, y)
+          }
+        })
+        ctx.stroke()
+        ctx.globalAlpha = 1
+      }
+      ctx.fillStyle = palette.muted || '#71717a'
+      ctx.fillText('file order · teal bars = clicks · red = buzz · line = ACI', left, height - 4)
     }
-    ctx.fillStyle = palette.muted || '#71717a'
-    ctx.fillText('file order · bars = clicks · amber = buzz · line = ACI', left, height - 5)
+    drawTimeline()
+    const observer = new ResizeObserver(drawTimeline)
+    observer.observe(canvas)
+    return () => observer.disconnect()
   }, [files, wb.palette, canvasRef])
   const totals = wb.summary?.totals
   return (
@@ -364,7 +377,7 @@ export function DeploymentTimeline({ wb, canvasRef }) {
               : 'no project summary'}
         </span>
       </div>
-      <canvas ref={canvasRef} style={{ width: '100%', height: 138, display: 'block' }} />
+      <canvas ref={canvasRef} style={{ width: '100%', height: 128, display: 'block' }} />
       <div className="wk-export-row">
         <ToolButton onClick={() => wb.loadSummary()} disabled={wb.summaryBusy}>Refresh summary</ToolButton>
         <ToolButton onClick={() => exportCanvasPng(canvasRef?.current, 'deployment_activity_timeline', 300)}>
@@ -425,7 +438,7 @@ export function TritonWorkspace({ wb }) {
             wb.pickLtsa(viewport.startSec)
             wb.setView((view) => ({ ...view, durationSec: Math.max(1, viewport.durationSec) }))
           }}
-          cmap={wb.spec.cmap === 'grayscale' ? 'jet' : wb.spec.cmap}
+          cmap={wb.spec.cmap}
           brightness={wb.spec.brightness}
           contrast={wb.spec.contrast}
           height={230}

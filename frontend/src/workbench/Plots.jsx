@@ -427,14 +427,24 @@ export function SpectrogramPlot({
     }
     context.strokeStyle = pal.axis
     context.strokeRect(barX + 0.5, barY + 0.5, barWidth, barHeight)
-    context.fillStyle = pal.muted
     context.font = SMALL
+    const topLabel = `${ceilingDb.toFixed(0)} dB`
+    const botLabel = `${floorDb.toFixed(0)} dB`
+    const labelW = Math.max(context.measureText(topLabel).width, context.measureText(botLabel).width) + 8
+    context.fillStyle = pal.bg
+    context.globalAlpha = 0.88
+    context.fillRect(barX - labelW - 3, barY - 1, labelW, 13)
+    context.fillRect(barX - labelW - 3, barY + barHeight - 12, labelW, 13)
+    context.globalAlpha = 1
+    context.fillStyle = pal.ink
+    context.textAlign = 'right'
+    context.textBaseline = 'top'
+    context.fillText(topLabel, barX - 6, barY + 1)
+    context.textBaseline = 'bottom'
+    context.fillText(botLabel, barX - 6, barY + barHeight)
     context.textAlign = 'left'
     context.textBaseline = 'top'
-    context.fillText(`${ceilingDb.toFixed(0)} dB`, barX - 34, barY - 1)
-    context.textBaseline = 'bottom'
-    context.fillText(`${floorDb.toFixed(0)} dB`, barX - 34, barY + barHeight + 1)
-    context.textBaseline = 'top'
+    context.fillStyle = pal.muted
     context.fillText('dB', barX, barY + barHeight + 4)
   }, [tile, view, palette, cmap, brightness, contrast, floorDb, ceilingDb, selections, hover,
     playhead, drag, showSelections, aiDetections, contours, clickEvents, pitchTrack])
@@ -675,11 +685,15 @@ export function LtsaPlot({
       yFormatter: (value) => (value / 1000).toFixed(0),
       xTicks: 8, yTicks: 4,
     })
+    const hudText = `LTSA · tave=${ltsa.taveSec}s · dfreq=${ltsa.dfreqHz}Hz`
     context.font = SMALL
-    context.fillStyle = pal.muted
+    const hudW = context.measureText(hudText).width + 10
+    context.fillStyle = 'rgba(15, 23, 42, 0.78)'
+    context.fillRect(left + 4, top + 4, hudW, 15)
+    context.fillStyle = '#f8fafc'
     context.textAlign = 'left'
     context.textBaseline = 'top'
-    context.fillText(`LTSA · tave=${ltsa.taveSec}s · dfreq=${ltsa.dfreqHz}Hz`, left + 4, top + 3)
+    context.fillText(hudText, left + 9, top + 6)
   }, [ltsa, palette, viewport, drag, cmap, brightness, contrast])
   const ref = useCanvas(draw, [ltsa, palette, viewport, drag, cmap, brightness, contrast])
   const merged = useCallback((node) => {
