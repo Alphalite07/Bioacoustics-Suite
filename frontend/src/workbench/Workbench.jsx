@@ -450,10 +450,113 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
     }
     if (file.size > MAX_BROWSER_DECODE_BYTES) {
       const sizeMb = (file.size / 1048576).toFixed(0)
-      setLargeFileNotice({ name: file.name, sizeMb })
-      setStatus(
-        `File is ${sizeMb} MB. Use Project → open a deployment folder so the backend slices it without browser RAM.`,
-      )
+      setBusyMessage(`Streaming ${file.name} (${sizeMb} MB) to Python backend (0%)…`)
+      setStatus(`Streaming ${file.name} (${sizeMb} MB) in constant-memory mode…`)
+      try {
+        const payload = await new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest()
+          xhr.open('POST', '/api/audio/open-large')
+          xhr.upload.onprogress = (evt) => {
+            if (evt.lengthComputable) {
+              const pct = Math.min(99, Math.round((evt.loaded / evt.total) * 100))
+              setBusyMessage(`Streaming ${file.name} (${sizeMb} MB) to backend · ${pct}%…`)
+            }
+          }
+          xhr.onload = () => {
+            try {
+              const data = JSON.parse(xhr.responseText || '{}')
+              if (xhr.status >= 200 && xhr.status < 300) resolve(data)
+              else reject(new Error(data.detail || `Upload failed (HTTP ${xhr.status})`))
+            } catch {
+              reject(new Error(`Upload failed (HTTP ${xhr.status})`))
+            }
+          }
+          xhr.onerror = () => reject(new Error('Network error while streaming large audio file'))
+          const form = new FormData()
+          form.append('file', file)
+          form.append('hydrophone_sensitivity_db', String(settings.sensitivity))
+          form.append('species_preset', 'marine_cetacean')
+          xhr.send(form)
+        })
+
+        const proj = payload.project
+        const indexedFile = payload.file
+        const files = payload.audio_files || (indexedFile ? [indexedFile] : [])
+        setProjectId(proj.id)
+        setProject(proj)
+        setProjectFiles(files)
+        setSourceFile(null)
+        setPreset('triton')
+        setBusyMessage(`Indexing complete · streaming first ${sliceDuration} s native ${(indexedFile.sample_rate / 1000).toFixed(1)} kHz slice…`)
+
+        // 1. Immediately load the first native-rate slice so the spectrogram is live right away
+        const firstDur = Math.min(sliceDuration, indexedFile.duration_sec)
+        const sliceResp = await fetch(
+          `/api/projects/${proj.id}/files/${indexedFile.id}/slice?start_sec=0&duration_sec=${firstDur.toFixed(4)}`,
+        )
+        if (!sliceResp.ok) throw new Error('Could not load initial native-rate slice')
+        const parsed = parseWav(await sliceResp.arrayBuffer())
+        setActiveFileId(indexedFile.id)
+        setSliceInfo({ fileId: indexedFile.id, startSec: 0, durationSec: firstDur })
+        adoptAudio({ ...parsed, name: indexedFile.filepath, native: true }, { keepLtsa: true })
+        setView((current) => ({ ...current, startSec: 0, durationSec: Math.min(firstDur, parsed.durationSec) }))
+
+        // 2. Build the full-file constant-memory LTSA in the background and run detectors on the slice
+        setBusyMessage(`Building full ${(indexedFile.duration_sec / 60).toFixed(1)}-min LTSA (${sizeMb} MB)…`)
+        const ltsaResp = await fetch(`/api/projects/${proj.id}/ltsa`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            time_bin_sec: settings.tave,
+            freq_bin_hz: settings.dfreq,
+            max_freq_hz: Math.min(indexedFile.sample_rate / 2, 96000),
+          }),
+        })
+        if (ltsaResp.ok) {
+          const { job_id: jobId } = await ltsaResp.json()
+          for (let attempt = 0; attempt < 600; attempt += 1) {
+            const job = await fetch(`/api/projects/${proj.id}/ltsa/${jobId}`).then((r) => r.json())
+            if (job.status === 'completed') {
+              const rows = job.ltsa_db || []
+              const bins = rows.length
+              const columns = rows[0]?.length || 0
+              const flat = new Float32Array(bins * columns)
+              rows.forEach((row, rIdx) => {
+                row.forEach((val, cIdx) => {
+                  flat[cIdx * bins + rIdx] = val
+                })
+              })
+              setLtsa({
+                db: flat,
+                columns,
+                bins,
+                freqs: Float32Array.from(job.freqs || []),
+                times: Float32Array.from(job.times || []),
+                taveSec: job.time_bin_sec ?? settings.tave,
+                dfreqHz: job.freq_bin_hz ?? settings.dfreq,
+                minDb: -120,
+                maxDb: -20,
+                totalDurationSec: job.total_duration_sec,
+                fileMap: job.file_map || [],
+              })
+              setLtsaMessage(`LTSA ready · ${job.total_duration_sec?.toFixed(0)} s`)
+              break
+            }
+            if (job.status === 'failed') break
+            setBusyMessage(`Building LTSA · ${Math.round((job.progress || 0) * 100)}%…`)
+            await new Promise((resolve) => setTimeout(resolve, 600))
+          }
+        }
+        setBusyMessage('')
+        await runDetectors({ projectId: proj.id, fileId: indexedFile.id, durationSec: parsed.durationSec })
+        setStatus(
+          `${indexedFile.filepath} (${sizeMb} MB · ${(indexedFile.sample_rate / 1000).toFixed(1)} kHz · ${(indexedFile.duration_sec / 60).toFixed(1)} min) · click LTSA anywhere to jump`,
+        )
+      } catch (error) {
+        setStatus(`Large-file load failed: ${error.message}`)
+      } finally {
+        setBusyMessage('')
+      }
       return
     }
     try {
@@ -473,7 +576,7 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
     } finally {
       setBusyMessage('')
     }
-  }, [adoptAudio, runDetectors])
+  }, [adoptAudio, runDetectors, settings.sensitivity, settings.tave, settings.dfreq, sliceDuration])
 
   const loadDemo = useCallback(async (presetKey) => {
     const config = SPECIES_PRESETS[presetKey]

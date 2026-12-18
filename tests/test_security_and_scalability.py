@@ -150,3 +150,35 @@ def test_concurrent_sqlite_wal_and_chunked_multifile_ltsa(tmp_path):
     )
     assert ltsa_meta["total_duration_sec"] >= 7.9
     assert Path(ltsa_meta["matrix_path"]).is_file()
+
+
+def test_open_large_audio_streaming_endpoint(tmp_path, monkeypatch):
+    import io
+
+    sr = 96000
+    t = np.arange(sr, dtype=np.float32) / sr
+    sig = 0.2 * np.sin(2 * np.pi * 25000.0 * t)
+    buf = io.BytesIO()
+    sf.write(buf, sig, sr, format="WAV")
+    wav_bytes = buf.getvalue()
+
+    monkeypatch.setattr("bioacoustics.api.PROJECT_DB_PATH", str(tmp_path / "large.db"))
+    monkeypatch.setattr("bioacoustics.api.JOBS_ROOT", str(tmp_path / "jobs"))
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/audio/open-large",
+        files={"file": ("big_hydrophone.wav", wav_bytes, "audio/wav")},
+        data={"hydrophone_sensitivity_db": "-165", "species_preset": "marine_cetacean"},
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["file"]["sample_rate"] == 96000
+    assert payload["project"]["id"]
+
+    # Stream a 0.5 s slice back from the indexed large file
+    sl = client.get(
+        f"/api/projects/{payload['project']['id']}/files/{payload['file']['id']}/slice?start_sec=0&duration_sec=0.5"
+    )
+    assert sl.status_code == 200
+    assert len(sl.content) > 44

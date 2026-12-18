@@ -554,6 +554,51 @@ def create_project_endpoint(
     return {"project": project, "indexing": True}
 
 
+@app.post("/api/audio/open-large")
+async def open_large_audio_endpoint(
+    file: UploadFile = File(...),
+    hydrophone_sensitivity_db: Optional[float] = Form(-165.0),
+    species_preset: str = Form("marine_cetacean"),
+) -> dict[str, Any]:
+    """Stream a large (150 MB - 2 GB+) WAV/FLAC file to disk in 4 MB chunks and index it for lazy slicing."""
+    orig_name = os.path.basename(file.filename or "recording.wav")
+    ext = os.path.splitext(orig_name)[1].lower()
+    if ext not in (".wav", ".flac"):
+        raise HTTPException(
+            status_code=400,
+            detail="Large-file streaming supports WAV and FLAC recordings.",
+        )
+    safe_base = re.sub(r"[^a-zA-Z0-9._-]+", "_", orig_name).strip("._") or f"recording{ext}"
+    session_id = uuid.uuid4().hex[:12]
+    session_dir = os.path.abspath(os.path.join(JOBS_ROOT, "uploaded_sessions", session_id))
+    os.makedirs(session_dir, exist_ok=True)
+    target_path = os.path.join(session_dir, safe_base)
+    try:
+        with open(target_path, "wb") as out:
+            while True:
+                chunk = await file.read(4 * 1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+        project = project_store.create_project(
+            name=os.path.splitext(safe_base)[0],
+            root_dir=session_dir,
+            hydrophone_sensitivity_db=hydrophone_sensitivity_db,
+            species_preset=species_preset,
+            db_path=PROJECT_DB_PATH,
+        )
+        files = project_store.index_project_audio(project["id"], db_path=PROJECT_DB_PATH)
+        if not files:
+            raise HTTPException(status_code=400, detail="Uploaded file could not be read as valid WAV/FLAC audio.")
+        return {"project": project, "audio_files": files, "file": files[0]}
+    except HTTPException:
+        shutil.rmtree(session_dir, ignore_errors=True)
+        raise
+    except Exception as exc:
+        shutil.rmtree(session_dir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail=f"Could not stream large audio file: {exc}") from exc
+
+
 @app.get("/api/projects")
 def list_projects_endpoint() -> dict[str, Any]:
     return {"projects": project_store.list_projects(db_path=PROJECT_DB_PATH)}
