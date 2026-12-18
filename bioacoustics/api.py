@@ -6,6 +6,7 @@ import asyncio
 import base64
 import csv
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -24,9 +25,9 @@ import numpy as np
 import pandas as pd
 import soundfile as sf
 from scipy import signal
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -412,9 +413,26 @@ state = AppState()
 
 app = FastAPI(
     title="Bioacoustics Suite API",
-    version="1.2.0",
+    version="1.0.0",
     description="User-trainable multi-taxa bioacoustic classification, Praat physics forensics, WebSocket radar, and wildlife tracking for birds, marine mammals, and terrestrial species.",
 )
+
+
+@app.middleware("http")
+async def _api_token_guard(request: Request, call_next):
+    """Enforce Bearer token auth on /api/* when BIOSUITE_API_TOKEN is configured."""
+    token = os.environ.get("BIOSUITE_API_TOKEN", "").strip()
+    if token and request.url.path.startswith("/api/") and request.url.path != "/api/health":
+        auth = request.headers.get("authorization", "")
+        prefix = "Bearer "
+        supplied = auth[len(prefix):].strip() if auth.startswith(prefix) else ""
+        if not hmac.compare_digest(supplied, token):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Missing or invalid Bearer token."},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+    return await call_next(request)
 
 
 @app.get("/api/run-manifests/{manifest_id}")
@@ -528,6 +546,8 @@ def create_project_endpoint(
             config=req.config,
             db_path=PROJECT_DB_PATH,
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     background_tasks.add_task(project_store.index_project_audio, project["id"], db_path=PROJECT_DB_PATH)
@@ -935,6 +955,8 @@ def retrain_project_probe(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {
@@ -1907,12 +1929,27 @@ async def project_ltsa_websocket(websocket: WebSocket, job_id: str) -> None:
     except WebSocketDisconnect:
         return
 
+_EXTRA_CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get("BIOSUITE_CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
+_DEFAULT_LOCAL_ORIGINS = [
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+    "http://127.0.0.1:4173",
+    "http://localhost:4173",
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_DEFAULT_LOCAL_ORIGINS + _EXTRA_CORS_ORIGINS,
+    allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
 
@@ -3584,7 +3621,15 @@ def sequence_triton_deployment(
 ) -> dict[str, Any]:
     if "\x00" in folder_path or ".." in Path(folder_path).parts:
         raise HTTPException(status_code=400, detail="Invalid deployment directory path.")
-    root = Path(folder_path).expanduser()
+    try:
+        safe_dir = project_store.validate_safe_path(folder_path, must_exist=True, expect_dir=True)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    root = Path(safe_dir)
     if any(parent.is_symlink() for parent in (root, *root.parents)) or not root.is_dir():
         raise HTTPException(status_code=404, detail="Deployment directory not found.")
     paths = [

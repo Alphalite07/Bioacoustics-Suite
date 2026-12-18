@@ -111,12 +111,14 @@ def test_dolphin_and_praat_handle_nan_and_short_clips():
 def test_zenodo_citation_sole_author_and_no_zenodo_json():
     assert not (ROOT / ".zenodo.json").exists(), "Do not create .zenodo.json; Zenodo uses CITATION.cff"
     data = yaml.safe_load((ROOT / "CITATION.cff").read_text(encoding="utf-8"))
-    assert data["version"] == "1.2.0"
-    assert data["date-released"] == "2026-12-17"
+    assert data["version"] == "1.0.0"
+    assert data["date-released"] == "2026-12-18"
+    assert data["url"] == "https://alphalite07.github.io/Bioacoustics-Suite/"
     assert len(data["authors"]) == 1
     author = data["authors"][0]
     assert author["given-names"] == "Anbu"
     assert author["family-names"] == "Saravanan"
     assert author["alias"] == "Alphalite07"
     assert author["email"] == "anbuvetri22@gmail.com"
+    assert author["orcid"] == "https://orcid.org/0009-0009-1770-7700"
     assert (ROOT / "docs" / "RELEASE_NOTES.md").exists()

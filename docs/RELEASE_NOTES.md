@@ -1,22 +1,26 @@
-# Bioacoustics Suite v1.2 Release Notes
+# Bioacoustics Suite v1.0 Release Notes
 
-**Release:** `v1.2` (`1.2.0`) · **Date:** 2026-12-17 · **License:** MIT  
-**Author & Maintainer:** Anbu Saravanan ([Alphalite07](https://github.com/Alphalite07))  
-**Archive DOI:** [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25317895.svg)](https://doi.org/10.5281/zenodo.25317895)
+**Release:** `v1.0` (`1.0.0`) · **Date:** 2026-12-18 · **License:** MIT  
+**Author & Maintainer:** Anbu Saravanan ([Alphalite07](https://github.com/Alphalite07) · [ORCID: 0009-0009-1770-7700](https://orcid.org/0009-0009-1770-7700))  
+**Live Website & Interactive Demo:** [https://alphalite07.github.io/Bioacoustics-Suite/](https://alphalite07.github.io/Bioacoustics-Suite/)  
+**Archive DOI:** [![DOI](https://zenodo.org/badge/DOI/[ZENODO_DOI_HERE].svg)](https://doi.org/[ZENODO_DOI_HERE]) *(replace `[ZENODO_DOI_HERE]` with the minted `10.5281/zenodo.XXXXXXX` DOI after GitHub → Zenodo archives `v1.0`)*
 
 ---
 
 ## Highlights
 
-Bioacoustics Suite **v1.2** is a local, MATLAB-free Passive Acoustic Monitoring (PAM) workbench engineered for **96–500 kHz** marine and ultrasonic hydrophone recordings alongside terrestrial/avian presets and optional multimodal audio–video tracking.
+Bioacoustics Suite **v1.0** is a local, MATLAB-free Passive Acoustic Monitoring (PAM) workbench engineered for **96–500 kHz** marine and ultrasonic hydrophone recordings alongside terrestrial/avian presets and optional multimodal audio–video tracking.
 
 ### Five-Preset Canvas 2D Workbench
 Load a recording once (`sr=None` native sample rate preserved end-to-end) and switch seamlessly across five docked presets in **Classic Scientific Light** or **Dark Studio Pro**:
 - **Raven Pro** — Synchronized waveform, 60 fps Canvas 2D spectrogram, power spectrum slice, drag-to-draw numbered Raven selection boxes, **Filter to box** time-expansion-compensated Web Audio bandpass playback (`1.0×`, `0.5×`, `0.25×`, `0.1×`), and bidirectional **Raven Pro `.txt`** / **Praat `.TextGrid`** import & export.
 - **Triton LTSA** — Constant-memory deployment Long-Term Spectral Average (`tave`, `dfreq`), click-to-zoom native-rate slicing, `.tf` hydrophone transfer-function calibration, and the **Deployment Activity Timeline** (`GET /api/projects/{id}/summary`).
-- **PAMGuard** — Modular processing chain, calibrated hydrophone presets (`SoundTrap ST300/ST600`, `HARP`, `C57`, `Custom`), `[-90°, +90°]` GCC-PHAT Bearing–Time display (`BTDisplay`), TKEO adaptive-MAD click detector with band classification (`Delphinid`, `NBHF Porpoise`, `Sperm Whale`, `Buzz` at `ICI ≤ 12 ms`), whistle contour tracking, and Generalized Power-Law (GPL) detector.
+- **PAMGuard** — Modular processing chain, calibrated hydrophone presets (`SoundTrap ST300/ST600`, `HARP`, `C57`, `Custom`), `[-90°, +90°]` GCC-PHAT Bearing–Time display (`BTDisplay`), TKEO adaptive-MAD click detector with band classification (`Delphinid`, `NBHF Porpoise`, `Sperm Whale`, `Buzz` at `ICI ≤ 12 ms`), whistle contour tracking with stationary narrowband tone rejection, and Generalized Power-Law (GPL) detector.
 - **AI & Forensics** — OSmOSE APLOSE uncertainty-first verification queue, deterministic file-grouped active learning (`resnet18`, `convnext_tiny`, `efficientnet_b0`, `mobilenet_v3_large`, `resnet50`), Praat (`parselmouth`) voice physics (`F0`, jitter, shimmer, HNR, `F1–F3`), and ecological soundscape indices (`ACI`, `ADI`, `AEI`, `BIO`, `NDSI`).
 - **Full Studio** — Customizable multi-pane layout with 300 DPI PNG / SVG thesis figure export and one-click **Thesis Export Bundle (`.zip`)** containing figures, Raven/TextGrid/CSV tables, LaTeX summary, and SHA-256 `run_manifest.json`.
+
+### Security & Engineering Hardening
+- Default loopback binding (`127.0.0.1`), explicit local CORS origins (`allow_credentials=False`), optional `BIOSUITE_API_TOKEN` Bearer-token middleware on `/api/*`, strict `Path.resolve()` sandboxing (`BIOSUITE_DATA_ROOT` jail + OS system directory blocking), and SQLite `WAL` mode (`busy_timeout=5000`) for lock-free concurrent access.
 
 ### Unified `biosuite` CLI
 ```bash
@@ -42,7 +46,7 @@ All **6/6** deterministic physical and DSP validation checks pass within strict 
 | Stereo TDOA bearing (GCC-PHAT) | `30°`, `60°`, `90°`, `135°` (`45°` equiv.) | `30°`, `60°`, `90°`, `45°` | `30.00°`, `61.04°`, `90.00°`, `45.95°` | `≤ 1.04°` | `±2.000°` | PASS |
 | Click timing & feeding buzz ICI | `50 ms` search train / `6 ms` feeding buzz | `50.000` / `6.000 ms` | `49.990` / `5.990 ms` | `-0.010 ms` | `±1.000 ms` | PASS |
 | Praat harmonic ground truth | `250 Hz` 10-harmonic complex (`44.1 kHz`) | `250.000 Hz` | `250.000 Hz` | `0.0000 Hz` | `±1.000 Hz` | PASS |
-| Deployment throughput & memory | `6 × 30 s` files at `96 kHz` (`180 s` audio) | `6 files`, `180 s` | `37.546×` real-time · `122.44 MB` peak · `1452 clicks` | — | Audited | PASS |
+| Deployment throughput & memory | `6 × 30 s` files at `96 kHz` (`180 s` audio) | `6 files`, `180 s` | `37.5×` real-time · `122.44 MB` peak · `1452 clicks` | — | Audited | PASS |
 
 ### Real-Data Sanity Check (NOAA SanctSound)
 Validated on four public 15-minute NOAA SanctSound recordings (`doi:10.25921/saca-sp25`, 60 s analyzed per file; recordings not redistributed):
@@ -79,26 +83,27 @@ biosuite serve --open
 ```bash
 docker compose up --build
 ```
-*(Binds to `127.0.0.1` by default for trusted local workstation use.)*
+*(Binds to `127.0.0.1` by default; set `BIOSUITE_API_TOKEN` when exposing to a non-loopback interface.)*
 
 ---
 
 ## Documentation & Citation
 
+- [Live Website & Demo](https://alphalite07.github.io/Bioacoustics-Suite/) — Academic project page + interactive static workbench demo
 - [README.md](../README.md) — Overview, workbench presets, CLI, and feature comparison
 - [docs/METHODS.md](METHODS.md) — Mathematical equations, physical units, parameters, and peer-reviewed citations
 - [docs/REPRODUCIBILITY.md](REPRODUCIBILITY.md) — Examiner & reviewer reproduction guide
-- [docs/REFERENCES.bib](REFERENCES.bib) — Complete BibTeX library (`bioacoustics_suite_v1_2`)
-- [CITATION.cff](../CITATION.cff) — Zenodo-compatible CFF 1.2.0 citation metadata
+- [docs/REFERENCES.bib](REFERENCES.bib) — Complete BibTeX library (`saravanan2026bioacoustics`)
+- [CITATION.cff](../CITATION.cff) — Zenodo-compatible CFF 1.2.0 citation metadata (ORCID: `0009-0009-1770-7700`)
 - [CHANGELOG.md](../CHANGELOG.md) — Detailed change history
 
 ```bibtex
-@software{bioacoustics_suite_v1_2,
+@software{saravanan2026bioacoustics,
   author  = {Saravanan, Anbu},
   title   = {Bioacoustics Suite},
-  version = {1.2.0},
+  version = {1.0.0},
   year    = {2026},
   url     = {https://github.com/Alphalite07/Bioacoustics-Suite},
-  note    = {GitHub: Alphalite07. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
+  note    = {GitHub: Alphalite07. ORCID: https://orcid.org/0009-0009-1770-7700. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
 }
 ```

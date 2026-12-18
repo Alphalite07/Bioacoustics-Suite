@@ -587,7 +587,7 @@ def analyze_folder(
     summary_path = os.path.join(output_dir, "deployment_summary.csv")
     atomic_write_text(summary_path, out.getvalue())
     tex_path = os.path.join(output_dir, "deployment_summary.tex")
-    atomic_write_text(tex_path, summary_to_tex({**summary, "app_version": "1.2.0"}))
+    atomic_write_text(tex_path, summary_to_tex({**summary, "app_version": "1.0.0"}))
 
     manifest = build_run_manifest(
         dsp_parameters={

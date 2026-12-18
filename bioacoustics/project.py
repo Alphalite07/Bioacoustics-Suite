@@ -9,6 +9,7 @@ import os
 import sqlite3
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 import numpy as np
@@ -19,20 +20,68 @@ from scipy.signal import welch
 DEFAULT_PROJECT_DB = os.path.join("runs", "projects.db")
 AUDIO_EXTENSIONS = {".wav", ".flac"}
 
+_FORBIDDEN_SYSTEM_ROOTS = (
+    "/etc",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/root",
+    "/var/run",
+    r"C:\Windows",
+    r"C:\Program Files",
+    r"C:\Program Files (x86)",
+)
+
 
 def _is_within_directory(root_dir: str, path: str) -> bool:
     try:
-        root = os.path.normcase(os.path.realpath(root_dir))
-        candidate = os.path.normcase(os.path.realpath(path))
-        return os.path.commonpath([root, candidate]) == root
+        root = Path(root_dir).resolve()
+        candidate = Path(path).resolve()
+        return candidate == root or candidate.is_relative_to(root)
     except (OSError, ValueError):
         return False
+
+
+def validate_safe_path(
+    raw_path: str,
+    *,
+    must_exist: bool = True,
+    expect_dir: Optional[bool] = None,
+    allowed_root: Optional[str] = None,
+) -> str:
+    """Resolve and validate a filesystem path against system roots and BIOSUITE_DATA_ROOT."""
+    if not raw_path or "\x00" in raw_path:
+        raise ValueError("Invalid filesystem path.")
+    candidate = Path(raw_path).expanduser().resolve()
+    cand_norm = os.path.normcase(str(candidate))
+    for forbidden in _FORBIDDEN_SYSTEM_ROOTS:
+        forb_norm = os.path.normcase(str(Path(forbidden)))
+        if cand_norm == forb_norm or cand_norm.startswith(forb_norm + os.sep):
+            raise PermissionError(f"Access to system directory is not permitted: {candidate}")
+
+    jail_root = allowed_root or os.environ.get("BIOSUITE_DATA_ROOT")
+    if jail_root:
+        if not _is_within_directory(jail_root, str(candidate)):
+            raise PermissionError(
+                f"Path '{candidate}' is outside allowed data root '{Path(jail_root).resolve()}'."
+            )
+
+    if must_exist:
+        if expect_dir is True and not candidate.is_dir():
+            raise FileNotFoundError(f"Directory does not exist: {candidate}")
+        if expect_dir is False and not candidate.is_file():
+            raise FileNotFoundError(f"File does not exist: {candidate}")
+        if expect_dir is None and not candidate.exists():
+            raise FileNotFoundError(f"Path does not exist: {candidate}")
+    return str(candidate)
 
 
 def _connect(db_path: str = DEFAULT_PROJECT_DB) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=30.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 5000")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(
         """
@@ -118,9 +167,7 @@ def create_project(
     clean_name = name.strip()
     if not clean_name:
         raise ValueError("Project name cannot be empty.")
-    if not os.path.isdir(root_dir):
-        raise FileNotFoundError(f"Project directory does not exist: {root_dir}")
-    resolved_root = os.path.realpath(root_dir)
+    resolved_root = validate_safe_path(root_dir, must_exist=True, expect_dir=True)
     project_id = uuid.uuid4().hex
     created_at = datetime.now(timezone.utc).isoformat()
     config_json = json.dumps(config or {}, sort_keys=True)
@@ -158,9 +205,8 @@ def attach_project_video(
 ) -> dict[str, Any]:
     """Associate an existing video with a project and its deployment timeline."""
     project = get_project(project_id, db_path=db_path)
-    if not os.path.isfile(video_path):
-        raise FileNotFoundError(f"Video file does not exist: {video_path}")
-    if os.path.splitext(video_path)[1].lower() not in {
+    resolved_video = validate_safe_path(video_path, must_exist=True, expect_dir=False)
+    if os.path.splitext(resolved_video)[1].lower() not in {
         ".mp4", ".mov", ".avi", ".mkv", ".webm"
     }:
         raise ValueError("Unsupported video extension.")
@@ -169,7 +215,7 @@ def attach_project_video(
     with _connect(db_path) as conn:
         conn.execute(
             "UPDATE projects SET video_path = ?, video_offset_sec = ? WHERE id = ?",
-            (os.path.realpath(video_path), float(video_offset_sec), project_id),
+            (resolved_video, float(video_offset_sec), project_id),
         )
     return get_project(project["id"], db_path=db_path)
 

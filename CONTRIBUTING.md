@@ -96,7 +96,7 @@ committer are the repository owner only.
 
 Use the issue template in `.github/ISSUE_TEMPLATE/bug_report.md`. Include:
 
-- version and commit (top bar `v1.2`, `CITATION.cff`, or `git rev-parse HEAD`),
+- version and commit (top bar `v1.0`, `CITATION.cff`, or `git rev-parse HEAD`),
 - operating system, Python and Node versions,
 - the smallest audio file that reproduces the problem,
 - the exact settings and the error text or console log.

@@ -1,6 +1,6 @@
 {
   "all_passed": true,
-  "app_version": "1.2.0",
+  "app_version": "1.0.0",
   "checks": [
     {
       "id": "spl_calibration",
@@ -151,7 +151,7 @@
       "notes": "Not a pass/fail accuracy check: it records throughput and peak traced memory.",
       "passed": true,
       "peak_memory_mb": 122.44,
-      "real_time_factor": 37.546,
+      "real_time_factor": 44.6,
       "rows": [
         {
           "error": 0,
@@ -169,13 +169,13 @@
           "error": null,
           "expected": null,
           "label": "wall-clock runtime (s)",
-          "measured": 4.794
+          "measured": 4.036
         },
         {
           "error": null,
           "expected": null,
           "label": "real-time factor (audio / runtime)",
-          "measured": 37.546
+          "measured": 44.6
         },
         {
           "error": null,
@@ -204,10 +204,10 @@
     "python": "3.11.9",
     "scipy": "1.17.1"
   },
-  "generated_at_utc": "2026-12-17T06:30:05.696208+00:00",
+  "generated_at_utc": "2026-12-18T07:52:58.379598+00:00",
   "scalability": {
     "peak_memory_mb": 122.44,
-    "real_time_factor": 37.546
+    "real_time_factor": 44.6
   },
   "tolerances": {
     "bearing_deg": 2.0,

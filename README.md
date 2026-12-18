@@ -1,24 +1,25 @@
 <div align="center">
 
-<img src="docs/images/workbench_raven_pro.png" alt="Bioacoustics Suite v1.2 Raven Pro workbench — 96 kHz native spectrogram, selection table and click telemetry" width="100%" />
+<img src="docs/images/workbench_raven_pro.png" alt="Bioacoustics Suite v1.0 Raven Pro workbench — 96 kHz native spectrogram, selection table and click telemetry" width="100%" />
 
 # Bioacoustics Suite
 
 **Marine & Ultrasonic Passive Acoustic Monitoring (PAM) for 96–500 kHz hydrophone recordings, with native-rate analysis, multi-file deployment workspaces, and reproducible research outputs.** Terrestrial/Avian presets and optional multimodal audio–video sync are available alongside the core workflow.
 
-[![Version](https://img.shields.io/badge/Version-v1.2-6D28D9?style=flat-square)](CITATION.cff)
+[![Version](https://img.shields.io/badge/Version-v1.0-6D28D9?style=flat-square)](CITATION.cff)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-0EA5E9?style=flat-square)](https://alphalite07.github.io/Bioacoustics-Suite/)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI_%2B_WebSocket-009688?style=flat-square&logo=fastapi&logoColor=white)](bioacoustics/api.py)
 [![React](https://img.shields.io/badge/Frontend-React_%2B_Vite_%2B_Canvas_2D-20232A?style=flat-square&logo=react&logoColor=61DAFB)](frontend/)
 [![PyTorch](https://img.shields.io/badge/Deep_Learning-PyTorch_%2B_Torchvision-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](bioacoustics/models.py)
-[![Ultralytics](https://img.shields.io/badge/Vision-YOLO26_%2F_YOLO11_%2B_ByteTrack-111F68?style=flat-square)](bioacoustics/vision.py)
+[![Ultralytics](https://img.shields.io/badge/Vision-YOLO26_%2F_YOLO11_%2B_ByteTrack-111F68?style=flat-square)](bioacoustics/multimodal/vision.py)
 [![Praat](https://img.shields.io/badge/Physics-Praat_%2B_Librosa-6D28D9?style=flat-square)](bioacoustics/praat.py)
 [![CI](https://github.com/Alphalite07/Bioacoustics-Suite/actions/workflows/ci.yml/badge.svg)](https://github.com/Alphalite07/Bioacoustics-Suite/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
 
 `#bioacoustics` · `#marine-mammals` · `#dolphin-echolocation` · `#pamguard` · `#triton-ltsa` · `#aplose` · `#praat` · `#raven-pro` · `#pytorch` · `#yolo26`
 
-[Quick Start](#quick-start) · [Workbench Presets](#workbench-presets) · [AI Studio](#teach-the-ai-from-any-data) · [Deployment Workspace](#deployment-workspace) · [Documentation](#documentation) · [Methods](#methods) · [Feature Comparison](#how-it-compares) · [Technical Reference](#technical-reference-expandable)
+[Live Website & Demo](https://alphalite07.github.io/Bioacoustics-Suite/) · [Quick Start](#quick-start) · [Workbench Presets](#workbench-presets) · [AI Studio](#teach-the-ai-from-any-data) · [Deployment Workspace](#deployment-workspace) · [Documentation](#documentation) · [Methods](#methods) · [Feature Comparison](#how-it-compares) · [Technical Reference](#technical-reference-expandable)
 
 </div>
 
@@ -38,13 +39,13 @@ Bioacoustics researchers normally have to juggle **5 separate tools**: MATLAB fo
 
 ---
 
-## Inside the v1.2 Workbench
+## Inside the v1.0 Workbench
 
 <div align="center">
   <img src="docs/images/workbench_triton.png" alt="Triton LTSA pick-and-zoom workspace with the deployment timeline" width="100%" />
 </div>
 
-Bioacoustics Suite v1.2 is one local canvas workbench with five presets that share a single loaded recording. Load audio once, then switch presets without uploading again:
+Bioacoustics Suite v1.0 is one local canvas workbench with five presets that share a single loaded recording. Load audio once, then switch presets without uploading again:
 
 1. **Raven Pro** — drag numbered selection boxes on the spectrogram, measure peak frequency and SNR in Python, and edit the bottom selection table. `Space` plays the active box; **Filter to box** isolates its `Low Freq – High Freq` band with a Web Audio bandpass, time-expansion compensated.
 2. **Triton LTSA** — build a constant-memory deployment LTSA (`tave`, `dfreq`), click the timeline to load a native-rate slice, and read the **Deployment Activity Timeline** with per-file clicks, buzzes, whistles and ACI/NDSI.
@@ -178,8 +179,8 @@ Keyboard shortcuts in the workstation: **← / →** step through the selected i
 | [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md) | Examiner guide: environment, validation proof, public dataset download, real-data evaluation and bundle verification |
 | [docs/REFERENCES.bib](docs/REFERENCES.bib) | BibTeX library for every reference used by the project |
 | [CITATION.cff](CITATION.cff) | Software citation metadata and upstream references |
-| [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) | Release notes for v1.2 with validation summary and Zenodo DOI placeholder |
-| [CHANGELOG.md](CHANGELOG.md) | Release history from v1.0 to v1.2 |
+| [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) | Release notes for v1.0 with validation summary and Zenodo DOI placeholder |
+| [CHANGELOG.md](CHANGELOG.md) | Release history for v1.0 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, checks, and how to add a detector or preset |
 
 The in-app **Help → About & Citations** dialog shows the same key references and
@@ -391,16 +392,16 @@ The suite runs offline with no model-weight downloads. The live count is on the 
 
 If you use Bioacoustics Suite in a thesis or paper, cite the software release
 and the methods it implements. The BibTeX entry below is also in
-[`docs/REFERENCES.bib`](docs/REFERENCES.bib) as `bioacoustics_suite_v1_2`.
+[`docs/REFERENCES.bib`](docs/REFERENCES.bib) as `saravanan2026bioacoustics`.
 
 ```bibtex
-@software{bioacoustics_suite_v1_2,
+@software{saravanan2026bioacoustics,
   author  = {Saravanan, Anbu},
   title   = {Bioacoustics Suite},
-  version = {1.2.0},
+  version = {1.0.0},
   year    = {2026},
   url     = {https://github.com/Alphalite07/Bioacoustics-Suite},
-  note    = {GitHub: Alphalite07. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
+  note    = {GitHub: Alphalite07. ORCID: https://orcid.org/0009-0009-1770-7700. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
 }
 ```
 
@@ -430,4 +431,4 @@ builds on.
 
 ## License & Citation
 
-Released under the [MIT License](LICENSE). Author and maintainer: **Anbu Saravanan** ([Alphalite07](https://github.com/Alphalite07)). See [CITATION.cff](CITATION.cff) if using this software in academic publications. Current release: **v1.2** (semver `1.2.0`).
+Released under the [MIT License](LICENSE). Author and maintainer: **Anbu Saravanan** ([Alphalite07](https://github.com/Alphalite07) · [ORCID: 0009-0009-1770-7700](https://orcid.org/0009-0009-1770-7700)). See [CITATION.cff](CITATION.cff) if using this software in academic publications. Current release: **v1.0** (semver `1.0.0`). Live demo: [alphalite07.github.io/Bioacoustics-Suite](https://alphalite07.github.io/Bioacoustics-Suite/).

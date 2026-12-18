@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { PROJECT_BIBTEX } from '../workbench/citations'
+import { PROJECT_BIBTEX, PROJECT_ORCID, PROJECT_VERSION } from '../workbench/citations'
 
 const BASE_URL = import.meta.env.BASE_URL || '/'
 
@@ -9,28 +9,28 @@ const PRESET_SHOWCASE = [
     title: 'Raven Pro',
     subtitle: 'Synchronized waveform, 60 fps Canvas 2D spectrogram, power spectrum slice & selection table',
     image: `${BASE_URL}images/workbench_raven_pro.png`,
-    alt: 'Bioacoustics Suite v1.2 Raven Pro workbench with 96 kHz spectrogram and selection table',
+    alt: 'Bioacoustics Suite v1.0 Raven Pro workbench with 96 kHz spectrogram and selection table',
   },
   {
     id: 'triton',
     title: 'Triton LTSA',
     subtitle: 'Constant-memory multi-hour LTSA pick-and-zoom, transfer function calibration & deployment timeline',
     image: `${BASE_URL}images/workbench_triton.png`,
-    alt: 'Bioacoustics Suite v1.2 Triton LTSA pick-and-zoom workspace',
+    alt: 'Bioacoustics Suite v1.0 Triton LTSA pick-and-zoom workspace',
   },
   {
     id: 'pamguard',
     title: 'PAMGuard',
     subtitle: 'Modular chain, TKEO clicks by band, feeding buzz ICI (<= 12 ms), whistle contours & [-90°, +90°] BTDisplay',
     image: `${BASE_URL}images/workbench_pamguard.png`,
-    alt: 'Bioacoustics Suite v1.2 PAMGuard module chain, BTDisplay and click inspector',
+    alt: 'Bioacoustics Suite v1.0 PAMGuard module chain, BTDisplay and click inspector',
   },
   {
     id: 'ai',
     title: 'AI & Forensics',
     subtitle: 'OSmOSE APLOSE uncertainty-first review, Praat voice physics (F0, Jitter, Shimmer, HNR, F1-F3) & indices',
     image: `${BASE_URL}images/workbench_ai_forensics.png`,
-    alt: 'Bioacoustics Suite v1.2 AI and Forensics workspace with Praat metrics and acoustic indices',
+    alt: 'Bioacoustics Suite v1.0 AI and Forensics workspace with Praat metrics and acoustic indices',
   },
 ]
 
@@ -70,9 +70,9 @@ export default function LandingPage({ onLaunchWorkbench }) {
           <div className="lp-brand">
             <span className="lp-brand-mark">BS</span>
             <span className="lp-brand-title">Bioacoustics Suite</span>
-            <span className="lp-version">v1.2</span>
+            <span className="lp-version">{PROJECT_VERSION}</span>
           </div>
-          <nav className="lp-nav-links">
+          <nav className="lp-nav-links" aria-label="Primary navigation">
             <a href="#presets">Workbench</a>
             <a href="#validation">Scientific Proof</a>
             <a href="#citation">Cite</a>
@@ -89,14 +89,15 @@ export default function LandingPage({ onLaunchWorkbench }) {
           <div className="lp-container lp-hero-grid">
             <div className="lp-hero-copy">
               <div className="lp-eyebrow">Passive Acoustic Monitoring · Native 96–500 kHz · MIT License</div>
-              <h1 className="lp-h1">Bioacoustics Suite <span>v1.2</span></h1>
+              <h1 className="lp-h1">Bioacoustics Suite <span>{PROJECT_VERSION}</span></h1>
               <p className="lp-lead">
                 A local, MATLAB-free scientific workbench uniting Raven Pro selection tables,
                 Triton LTSA pick-and-zoom, PAMGuard click/whistle/GPL detectors, Praat voice physics,
                 and OSmOSE APLOSE active learning in one native-sample-rate platform.
               </p>
               <p className="lp-author">
-                Created and maintained by <strong>Anbu Saravanan</strong> (<code>Alphalite07</code>)
+                Created and maintained by <strong>Anbu Saravanan</strong> (<code>Alphalite07</code> ·{' '}
+                <a href={PROJECT_ORCID} target="_blank" rel="noreferrer">ORCID: 0009-0009-1770-7700</a>)
               </p>
               <div className="lp-cta-row">
                 <button
@@ -108,11 +109,11 @@ export default function LandingPage({ onLaunchWorkbench }) {
                 </button>
                 <a
                   className="lp-btn lp-btn-secondary"
-                  href="https://github.com/Alphalite07/Bioacoustics-Suite/releases/tag/v1.2"
+                  href="https://github.com/Alphalite07/Bioacoustics-Suite/releases/tag/v1.0"
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Download Windows .exe (v1.2)
+                  Download Windows .exe (v1.0)
                 </a>
                 <a
                   className="lp-btn lp-btn-ghost"
@@ -133,7 +134,7 @@ export default function LandingPage({ onLaunchWorkbench }) {
             <div className="lp-hero-figure">
               <img
                 src={`${BASE_URL}images/workbench_raven_pro.png`}
-                alt="Bioacoustics Suite v1.2 Raven Pro 96 kHz Workbench"
+                alt="Bioacoustics Suite v1.0 Raven Pro 96 kHz Workbench"
               />
               <div className="lp-caption">
                 Interactive 5-preset Canvas 2D workbench running 96 kHz dolphin echolocation analysis with real Python DSP outputs.
@@ -308,19 +309,19 @@ export default function LandingPage({ onLaunchWorkbench }) {
             <div className="lp-citation-box">
               <div className="lp-citation-bar">
                 <span>
-                  Saravanan, A. (2026). <em>Bioacoustics Suite</em> (Version 1.2.0) [Computer software]. MIT License.
+                  Saravanan, A. (2026). <em>Bioacoustics Suite</em> (Version 1.0.0) [Computer software]. MIT License.
                 </span>
                 <button type="button" className="lp-btn lp-btn-primary lp-btn-sm" onClick={handleCopyBibtex}>
                   {copied ? 'Copied BibTeX ✓' : 'Copy BibTeX'}
                 </button>
               </div>
-              <pre className="lp-bib"><code>{`@software{bioacoustics_suite_v1_2,
+              <pre className="lp-bib"><code>{`@software{saravanan2026bioacoustics,
   author  = {Saravanan, Anbu},
   title   = {Bioacoustics Suite},
-  version = {1.2.0},
+  version = {1.0.0},
   year    = {2026},
   url     = {https://github.com/Alphalite07/Bioacoustics-Suite},
-  note    = {GitHub: Alphalite07. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
+  note    = {GitHub: Alphalite07. ORCID: https://orcid.org/0009-0009-1770-7700. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
 }`}</code></pre>
             </div>
           </div>
@@ -329,12 +330,15 @@ export default function LandingPage({ onLaunchWorkbench }) {
 
       <footer className="lp-footer">
         <div className="lp-container lp-footer-inner">
-          <span>© 2026 Anbu Saravanan (Alphalite07) · Bioacoustics Suite v1.2 · MIT License</span>
+          <span>
+            © 2026 Anbu Saravanan (Alphalite07 ·{' '}
+            <a href={PROJECT_ORCID} target="_blank" rel="noreferrer">ORCID</a>) · Bioacoustics Suite v1.0 · MIT License
+          </span>
           <div className="lp-footer-links">
             <a href="https://github.com/Alphalite07/Bioacoustics-Suite/blob/main/docs/METHODS.md" target="_blank" rel="noreferrer">Methods</a>
             <a href="https://github.com/Alphalite07/Bioacoustics-Suite/blob/main/docs/REPRODUCIBILITY.md" target="_blank" rel="noreferrer">Reproducibility</a>
             <a href="https://github.com/Alphalite07/Bioacoustics-Suite/blob/main/CITATION.cff" target="_blank" rel="noreferrer">CITATION.cff</a>
-            <a href="https://github.com/Alphalite07/Bioacoustics-Suite/releases/tag/v1.2" target="_blank" rel="noreferrer">Releases</a>
+            <a href="https://github.com/Alphalite07/Bioacoustics-Suite/releases/tag/v1.0" target="_blank" rel="noreferrer">Releases</a>
           </div>
         </div>
       </footer>

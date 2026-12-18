@@ -233,6 +233,7 @@ def extract_whistle_contours(
     fmax_hz: float = 30000.0,
     snr_percentile: float = 82.0,
     min_whistle_ms: float = 80.0,
+    reject_stationary_tones: bool = True,
 ) -> dict[str, Any]:
     """
     Extract tonal dolphin signature whistle contours via high-res STFT ridge tracking
@@ -285,6 +286,38 @@ def extract_whistle_contours(
     whistles: list[dict[str, Any]] = []
     contour_masked = np.where(active, smoothed_hz, np.nan)
 
+    def _append_whistle_segment(s_idx: int, e_idx: int) -> None:
+        seg_hz = smoothed_hz[s_idx:e_idx]
+        duration_ms = float((times[e_idx - 1] - times[s_idx]) * 1000.0)
+        freq_range_hz = float(np.max(seg_hz) - np.min(seg_hz))
+        # Reject stationary continuous narrowband tones (e.g. 1-4 kHz vessel/electronic lines)
+        # that persist > 1.5 s with near-zero frequency modulation (< 60 Hz).
+        if reject_stationary_tones and duration_ms > 1500.0 and freq_range_hz < 60.0:
+            return
+        shape, infl = _classify_whistle_shape(seg_hz)
+        contour_seg = np.interp(
+            np.linspace(0.0, 1.0, 16),
+            np.linspace(0.0, 1.0, len(seg_hz)),
+            seg_hz,
+        )
+        whistles.append(
+            {
+                "id": len(whistles) + 1,
+                "start_sec": round(float(times[s_idx]), 3),
+                "end_sec": round(float(times[e_idx - 1]), 3),
+                "duration_ms": round(duration_ms, 1),
+                "start_freq_hz": round(float(seg_hz[0]), 1),
+                "end_freq_hz": round(float(seg_hz[-1]), 1),
+                "min_freq_hz": round(float(np.min(seg_hz)), 1),
+                "max_freq_hz": round(float(np.max(seg_hz)), 1),
+                "mean_freq_hz": round(float(np.mean(seg_hz)), 1),
+                "freq_range_hz": round(freq_range_hz, 1),
+                "inflections": infl,
+                "sweep_shape": shape,
+                "contour_hz": [round(float(v), 1) for v in contour_seg],
+            }
+        )
+
     in_seg = False
     start_i = 0
     min_frames = max(2, int((min_whistle_ms / 1000.0) / (hop / float(sr))))
@@ -295,55 +328,9 @@ def extract_whistle_contours(
         elif not flag and in_seg:
             in_seg = False
             if (i - start_i) >= min_frames:
-                seg_hz = smoothed_hz[start_i:i]
-                shape, infl = _classify_whistle_shape(seg_hz)
-                contour_seg = np.interp(
-                    np.linspace(0.0, 1.0, 16),
-                    np.linspace(0.0, 1.0, len(seg_hz)),
-                    seg_hz,
-                )
-                whistles.append(
-                    {
-                        "id": len(whistles) + 1,
-                        "start_sec": round(float(times[start_i]), 3),
-                        "end_sec": round(float(times[i - 1]), 3),
-                        "duration_ms": round(float((times[i - 1] - times[start_i]) * 1000.0), 1),
-                        "start_freq_hz": round(float(seg_hz[0]), 1),
-                        "end_freq_hz": round(float(seg_hz[-1]), 1),
-                        "min_freq_hz": round(float(np.min(seg_hz)), 1),
-                        "max_freq_hz": round(float(np.max(seg_hz)), 1),
-                        "mean_freq_hz": round(float(np.mean(seg_hz)), 1),
-                        "freq_range_hz": round(float(np.max(seg_hz) - np.min(seg_hz)), 1),
-                        "inflections": infl,
-                        "sweep_shape": shape,
-                        "contour_hz": [round(float(v), 1) for v in contour_seg],
-                    }
-                )
+                _append_whistle_segment(start_i, i)
     if in_seg and (len(active) - start_i) >= min_frames:
-        seg_hz = smoothed_hz[start_i:]
-        shape, infl = _classify_whistle_shape(seg_hz)
-        contour_seg = np.interp(
-            np.linspace(0.0, 1.0, 16),
-            np.linspace(0.0, 1.0, len(seg_hz)),
-            seg_hz,
-        )
-        whistles.append(
-            {
-                "id": len(whistles) + 1,
-                "start_sec": round(float(times[start_i]), 3),
-                "end_sec": round(float(times[-1]), 3),
-                "duration_ms": round(float((times[-1] - times[start_i]) * 1000.0), 1),
-                "start_freq_hz": round(float(seg_hz[0]), 1),
-                "end_freq_hz": round(float(seg_hz[-1]), 1),
-                "min_freq_hz": round(float(np.min(seg_hz)), 1),
-                "max_freq_hz": round(float(np.max(seg_hz)), 1),
-                "mean_freq_hz": round(float(np.mean(seg_hz)), 1),
-                "freq_range_hz": round(float(np.max(seg_hz) - np.min(seg_hz)), 1),
-                "inflections": infl,
-                "sweep_shape": shape,
-                "contour_hz": [round(float(v), 1) for v in contour_seg],
-            }
-        )
+        _append_whistle_segment(start_i, len(active))
 
     # Downsample spectrogram + contour for responsive browser heatmap
     t_step = max(1, band_spec.shape[1] // 220)

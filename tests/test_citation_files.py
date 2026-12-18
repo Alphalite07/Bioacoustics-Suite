@@ -32,7 +32,7 @@ EXPECTED_BIB_KEYS = {
     "zhang2022bytetrack",
     "paszke2019pytorch",
     "mcfee2015librosa",
-    "bioacoustics_suite_v1_2",
+    "saravanan2026bioacoustics",
 }
 
 
@@ -78,7 +78,7 @@ def test_references_bib_is_balanced_and_complete():
 def test_citation_cff_is_valid_yaml_and_complete():
     data = yaml.safe_load((ROOT / "CITATION.cff").read_text(encoding="utf-8"))
     assert data["cff-version"] == "1.2.0"
-    assert data["version"] == "1.2.0"
+    assert data["version"] == "1.0.0"
     assert data["type"] == "software"
     assert data["license"] == "MIT"
     assert data["repository-code"].endswith("Bioacoustics-Suite")
@@ -150,13 +150,11 @@ def test_academic_and_oss_documents_exist_and_are_linked():
 
     citations = (ROOT / "frontend/src/workbench/citations.js").read_text(encoding="utf-8")
     assert "PROJECT_BIBTEX" in citations
-    assert "bioacoustics_suite_v1_2" in citations
+    assert "saravanan2026bioacoustics" in citations
 
 
 def test_changelog_follows_keep_a_changelog():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert changelog.startswith("# Changelog")
-    assert "## [1.2.0]" in changelog
-    assert "## [1.1.0]" in changelog
     assert "## [1.0.0]" in changelog
     assert "### Added" in changelog and "### Changed" in changelog

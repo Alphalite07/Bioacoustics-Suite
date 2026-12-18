@@ -222,7 +222,7 @@ def test_global_citation_integrity():
     cff_text = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
     cff = yaml.safe_load(cff_text)
     assert cff["cff-version"] == "1.2.0"
-    assert cff["version"] == "1.2.0"
+    assert cff["version"] == "1.0.0"
     references = cff["references"]
     assert isinstance(references, list) and len(references) >= 20
     reference_dois = {item.get("doi") for item in references if item.get("doi")}

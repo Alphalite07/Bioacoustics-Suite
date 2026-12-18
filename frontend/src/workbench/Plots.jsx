@@ -229,6 +229,8 @@ export function WaveformPlot({
   return (
     <canvas
       ref={merged}
+      role="img"
+      aria-label="Synchronized audio waveform display"
       className={`wk-canvas ${fill ? 'is-fill' : ''}`}
       style={fill ? { width: '100%' } : { height, width: '100%' }}
       onClick={seek}
@@ -479,6 +481,8 @@ export function SpectrogramPlot({
   return (
     <canvas
       ref={merged}
+      role="img"
+      aria-label="Interactive time-frequency spectrogram"
       className={`wk-canvas ${fill ? 'is-fill' : ''}`}
       style={{ ...(fill ? { width: '100%' } : { height }), cursor: tool === 'select' ? 'crosshair' : 'default' }}
       onMouseMove={(event) => {
@@ -599,7 +603,7 @@ export function SpectrumPlot({
     ref.current = node
     if (canvasRef) canvasRef.current = node
   }, [ref, canvasRef])
-  return <canvas ref={merged} className="wk-canvas" style={{ height, width: '100%' }} />
+  return <canvas ref={merged} role="img" aria-label="Power spectrum slice" className="wk-canvas" style={{ height, width: '100%' }} />
 }
 
 export function LtsaPlot({
@@ -696,6 +700,8 @@ export function LtsaPlot({
   return (
     <canvas
       ref={merged}
+      role="img"
+      aria-label="Long-Term Spectral Average timeline"
       className="wk-canvas"
       style={{ height, width: '100%', cursor: 'crosshair' }}
       onMouseDown={(event) => {
@@ -825,6 +831,8 @@ export function BTDisplay({
   return (
     <canvas
       ref={merged}
+      role="img"
+      aria-label="PAMGuard Bearing-Time display"
       className="wk-canvas"
       style={{ height, width: '100%', cursor: 'crosshair' }}
       onClick={(event) => {

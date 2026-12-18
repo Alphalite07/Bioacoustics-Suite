@@ -1,13 +1,13 @@
 {
-  "app_version": "1.2.0",
-  "created_at_utc": "2026-12-17T06:29:56.473888+00:00",
+  "app_version": "1.0.0",
+  "created_at_utc": "2026-12-18T07:52:49.756667+00:00",
   "detector_parameters": {},
   "dsp_parameters": {},
   "extra": {
     "benchmark_mode": "synthetic_snr",
     "detector": "TKEO adaptive-MAD dolphin click detector"
   },
-  "git_commit": "d768e49b515d687334776d792e5e1dda12073cea",
+  "git_commit": "27a5079fff33973e2795a4ac4a444b93eafd94aa",
   "hydrophone_sensitivity_db_re_1uPa": null,
   "hydrophone_sensitivity_dbv_re_1uPa": null,
   "input_audio": null,

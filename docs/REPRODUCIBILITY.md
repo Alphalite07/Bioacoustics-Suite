@@ -1,4 +1,4 @@
-# Reproducibility Guide (Bioacoustics Suite v1.2)
+# Reproducibility Guide (Bioacoustics Suite v1.0)
 
 This guide lets a thesis examiner or reviewer rebuild every figure, table and
 metric from a clean clone. Commands use bash syntax; on Windows run them in Git
@@ -56,8 +56,8 @@ git rev-parse HEAD                         # commit used for the thesis
 .venv/bin/python -c "import bioacoustics; print(bioacoustics.__version__)"
 ```
 
-`biosuite` is version `1.2.0` (tag `v1.2`). Cite it with the entry in
-`docs/REFERENCES.bib` key `bioacoustics_suite_v1_2`.
+`biosuite` is version `1.0.0` (tag `v1.0`). Cite it with the entry in
+`docs/REFERENCES.bib` key `saravanan2026bioacoustics`.
 
 ---
 

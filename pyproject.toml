@@ -1,6 +1,6 @@
 [project]
 name = "bioacoustics-suite"
-version = "1.2.0"
+version = "1.0.0"
 description = "Marine and ultrasonic passive acoustic monitoring workbench."
 readme = "README.md"
 license = {text = "MIT"}

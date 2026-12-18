@@ -501,3 +501,38 @@
     align-items: flex-start;
   }
 }
+
+@media (max-width: 640px) {
+  .lp-container {
+    padding: 0 16px;
+  }
+  .lp-nav-inner {
+    height: auto;
+    padding: 10px 0;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .lp-nav-links {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    font-size: 13px;
+  }
+  .lp-hero {
+    padding: 32px 0 28px;
+  }
+  .lp-h1 {
+    font-size: 28px;
+  }
+  .lp-metrics-strip {
+    grid-template-columns: 1fr;
+  }
+  .lp-citation-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .lp-footer-links {
+    flex-wrap: wrap;
+    gap: 10px 14px;
+  }
+}

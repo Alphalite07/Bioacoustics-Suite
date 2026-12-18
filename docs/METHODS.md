@@ -1,4 +1,4 @@
-# Methods — Scientific Reference (Bioacoustics Suite v1.2)
+# Methods — Scientific Reference (Bioacoustics Suite v1.0)
 
 This document defines the quantities that Bioacoustics Suite computes, their
 units, the default parameters, the module that implements each method, and the
@@ -9,7 +9,7 @@ reference to cite. Every citation matches an entry in
 | :--- | :--- | :--- | :--- |
 | Sample rate | `fs` | Hz | `bioacoustics/audio.py` |
 | Pressure level | `L_p` | dB re 1 µPa | `bioacoustics/pam_suite.py` |
-| Bearing | `θ` | degrees, 0–180 | `bioacoustics/pam_suite.py` |
+| Bearing | `θ` | degrees, -90 to +90 | `bioacoustics/pam_suite.py` |
 | LTSA bin | `tave`, `dfreq` | s, Hz | `bioacoustics/triton_ltsa.py` |
 | TKEO energy | `ψ[n]` | dimensionless | `bioacoustics/dolphin.py` |
 | Inter-click interval | `ICI` | ms | `bioacoustics/dolphin.py` |
@@ -148,7 +148,12 @@ detection with the operator).
 
 Whistle contours are tracked as the ridge of maximum SNR per STFT frame inside
 `[f_min, f_max]` (default `2000–30000 Hz`). A contour is kept when it lasts at
-least 80 ms. Contour pairs are compared with dynamic time warping:
+least 80 ms. To reduce false positives from continuous narrowband vessel or
+electronic tonal lines (such as stationary 1–4 kHz ridges), segments persisting
+longer than `1500 ms` with total frequency modulation `< 60 Hz` are rejected by
+default (`reject_stationary_tones=True`), while genuine modulated whistles and
+short flat calls are preserved. Contour pairs are compared with dynamic time
+warping:
 
 ```
 D(i, j) = |f_i - g_j| + min( D(i-1, j), D(i, j-1), D(i-1, j-1) )

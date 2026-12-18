@@ -22,7 +22,7 @@ What you expected to see.
 
 ## Environment
 
-- Bioacoustics Suite version (top bar `v1.2`, `CITATION.cff`, or commit):
+- Bioacoustics Suite version (top bar `v1.0`, `CITATION.cff`, or commit):
 - Operating system:
 - Python version:
 - Node.js version (frontend only):

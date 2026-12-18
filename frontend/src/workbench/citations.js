@@ -1,8 +1,10 @@
 // Verified references for the Help -> About & Citations modal.
 // Generated from docs/REFERENCES.bib; keep the two files in step.
 
-export const PROJECT_VERSION = 'v1.2'
+export const PROJECT_VERSION = 'v1.0'
 export const PROJECT_LICENSE = 'MIT'
+export const PROJECT_AUTHOR = 'Anbu Saravanan'
+export const PROJECT_ORCID = 'https://orcid.org/0009-0009-1770-7700'
 
 export const KEY_REFERENCES = [
   {
@@ -409,12 +411,12 @@ export const PROJECT_BIBTEX = String.raw`% References for Bioacoustics Suite v1.
   url       = {https://doi.org/10.25080/Majora-7b98e3ed-003}
 }
 
-@software{bioacoustics_suite_v1_2,
+@software{saravanan2026bioacoustics,
   author       = {Saravanan, Anbu},
   title        = {Bioacoustics Suite},
-  version      = {1.2.0},
+  version      = {1.0.0},
   year         = {2026},
   url          = {https://github.com/Alphalite07/Bioacoustics-Suite},
-  note         = {GitHub: Alphalite07. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
+  note         = {GitHub: Alphalite07. ORCID: https://orcid.org/0009-0009-1770-7700. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
 }
 `

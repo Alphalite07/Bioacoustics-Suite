@@ -34,6 +34,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         port += 1
 
     browse_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        os.environ["BIOSUITE_BOUND_NON_LOOPBACK"] = "1"
+        if not os.environ.get("BIOSUITE_API_TOKEN"):
+            print(
+                "[SECURITY] Bound to non-loopback host without BIOSUITE_API_TOKEN. "
+                "Set BIOSUITE_API_TOKEN to require Bearer authentication on /api/* endpoints."
+            )
     url = f"http://{browse_host}:{port}"
     print(f"Bioacoustics Suite running at {url}")
     if args.open:

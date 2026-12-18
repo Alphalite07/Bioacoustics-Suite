@@ -16,7 +16,14 @@ import {
   TritonWorkspace,
 } from './workspaces'
 import { Field, NumberField, Slider, ToolButton } from './panels'
-import { KEY_REFERENCES, PROJECT_BIBTEX, PROJECT_LICENSE, PROJECT_VERSION } from './citations'
+import {
+  KEY_REFERENCES,
+  PROJECT_AUTHOR,
+  PROJECT_BIBTEX,
+  PROJECT_LICENSE,
+  PROJECT_ORCID,
+  PROJECT_VERSION,
+} from './citations'
 
 export const PRESETS = [
   { id: 'raven', label: 'Raven Pro', hint: 'Waveform + spectrogram + selection table' },
@@ -1426,11 +1433,11 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
               ← Back to Project Overview
             </button>
           )}
-          <span className="wk-brand-mark">BS</span>
+          <span className="wk-brand-mark" aria-hidden="true">BS</span>
           <span className="wk-brand-name">Bioacoustics Suite</span>
-          <span className="wk-brand-version wk-mono">v1.2</span>
+          <span className="wk-brand-version wk-mono">{PROJECT_VERSION}</span>
         </div>
-        <nav className="wk-menus">
+        <nav className="wk-menus" aria-label="Workbench menu bar">
           {MENUS.map((menu) => (
             <div key={menu} className="wk-menu">
               <button
@@ -1689,7 +1696,7 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
         <span className="wk-mono wk-status-line">{status}</span>
       </div>
 
-      <main className="wk-main">
+      <main className="wk-main" aria-label="Acoustic analysis workspace">
         {preset === 'raven' && <RavenWorkspace wb={wb} />}
         {preset === 'triton' && <TritonWorkspace wb={wb} />}
         {preset === 'pamguard' && <PamguardWorkspace wb={wb} />}
@@ -1744,10 +1751,12 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
             </div>
             <div className="wk-inspector-body">
               <p className="wk-note">
-                Marine and ultrasonic passive acoustic monitoring workbench. Released under the
-                {' '}{PROJECT_LICENSE} license. Academic references below are verified; the full
-                library lives in <code>docs/REFERENCES.bib</code> and the citation metadata in
-                {' '}<code>CITATION.cff</code>.
+                Marine and ultrasonic passive acoustic monitoring workbench by{' '}
+                <strong>{PROJECT_AUTHOR}</strong> (<code>Alphalite07</code>,{' '}
+                <a href={PROJECT_ORCID} target="_blank" rel="noreferrer">ORCID</a>).
+                Released under the {PROJECT_LICENSE} license. Academic references below are
+                verified; the full library lives in <code>docs/REFERENCES.bib</code> and the
+                citation metadata in <code>CITATION.cff</code>.
               </p>
               <div className="wk-label">Key scientific references</div>
               <ul className="wk-about-refs">
