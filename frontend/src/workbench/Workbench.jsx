@@ -262,6 +262,8 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
   const [indicesBusy, setIndicesBusy] = useState(false)
   const [summary, setSummary] = useState(null)
   const [summaryBusy, setSummaryBusy] = useState(false)
+  const [busyMessage, setBusyMessage] = useState('')
+  const [largeFileNotice, setLargeFileNotice] = useState(null)
   const engineRef = useRef(null)
   const videoRef = useRef(null)
   const mainCanvasRef = useRef(null)
@@ -341,13 +343,13 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
     setForensicsJobId(null)
   }, [])
 
-  const adoptAudio = useCallback((decoded) => {
+  const adoptAudio = useCallback((decoded, { keepLtsa = false } = {}) => {
     setAudio(decoded)
     setSelections([])
     setActiveSelection(-1)
     setCursor(null)
     setPlayhead(0)
-    setLtsa(null)
+    if (!keepLtsa) setLtsa(null)
     resetAnalysisState()
     setBearingMode('amplitude')
     setView({
@@ -447,12 +449,15 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
       return
     }
     if (file.size > MAX_BROWSER_DECODE_BYTES) {
+      const sizeMb = (file.size / 1048576).toFixed(0)
+      setLargeFileNotice({ name: file.name, sizeMb })
       setStatus(
-        `File is ${(file.size / 1048576).toFixed(0)} MB. Use Project → open a deployment folder so the backend slices it without browser RAM.`,
+        `File is ${sizeMb} MB. Use Project → open a deployment folder so the backend slices it without browser RAM.`,
       )
       return
     }
     try {
+      setBusyMessage(`Decoding ${file.name} at native sample rate…`)
       setStatus(`Decoding ${file.name} locally for display…`)
       const decoded = await decodeAudioFile(file)
       setSourceFile(file)
@@ -461,9 +466,12 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
       setActiveFileId(null)
       setSliceInfo(null)
       adoptAudio(decoded)
+      setBusyMessage('')
       await runDetectors({ projectId: null, fileId: null, durationSec: decoded.durationSec, file })
     } catch (error) {
       setStatus(`Could not decode file: ${error.message}`)
+    } finally {
+      setBusyMessage('')
     }
   }, [adoptAudio, runDetectors])
 
@@ -958,6 +966,7 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
 
   const openProject = useCallback(async (rootDir, name) => {
     try {
+      setBusyMessage(`Indexing deployment folder ${rootDir}…`)
       setStatus('Indexing deployment…')
       const response = await fetch('/api/projects', {
         method: 'POST',
@@ -975,12 +984,20 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
       setProject(payload.project)
       setPreset('triton')
       await refreshProjects()
-      setStatus(`Project ${payload.project.name} opened; indexing audio in place.`)
-      setTimeout(async () => {
-        await loadProjectDetail(payload.project.id)
-      }, 1500)
+      setStatus(`Project ${payload.project.name} opened; indexing audio in place…`)
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const detail = await loadProjectDetail(payload.project.id)
+        const count = detail?.audio_files?.length || 0
+        if (count > 0) {
+          setStatus(`Indexed ${count} audio file${count === 1 ? '' : 's'} in ${payload.project.name} · click Build LTSA or select a file`)
+          break
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      }
     } catch (error) {
       setStatus(`Project open failed: ${error.message}`)
+    } finally {
+      setBusyMessage('')
     }
   }, [settings.sensitivity, refreshProjects, loadProjectDetail])
 
@@ -996,18 +1013,24 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
 
   const fetchSlice = useCallback(async (fileId, startSec, durationSec) => {
     if (!projectId) return
-    const response = await fetch(
-      `/api/projects/${projectId}/files/${fileId}/slice?start_sec=${startSec.toFixed(4)}&duration_sec=${durationSec.toFixed(4)}`,
-    )
-    if (!response.ok) throw new Error('Slice request failed')
-    const parsed = parseWav(await response.arrayBuffer())
-    const filename = projectFiles.find((file) => file.id === fileId)?.filepath || 'Slice'
-    setActiveFileId(fileId)
-    setSourceFile(null)
-    setSliceInfo({ fileId, startSec, durationSec })
-    adoptAudio({ ...parsed, name: filename, native: true })
-    setView((current) => ({ ...current, startSec: 0, durationSec: Math.min(durationSec, parsed.durationSec) }))
-    await runDetectors({ projectId, fileId, durationSec: parsed.durationSec })
+    setBusyMessage(`Streaming ${durationSec.toFixed(1)} s native-rate slice at ${startSec.toFixed(1)} s…`)
+    try {
+      const response = await fetch(
+        `/api/projects/${projectId}/files/${fileId}/slice?start_sec=${startSec.toFixed(4)}&duration_sec=${durationSec.toFixed(4)}`,
+      )
+      if (!response.ok) throw new Error('Slice request failed')
+      const parsed = parseWav(await response.arrayBuffer())
+      const filename = projectFiles.find((file) => file.id === fileId)?.filepath || 'Slice'
+      setActiveFileId(fileId)
+      setSourceFile(null)
+      setSliceInfo({ fileId, startSec, durationSec })
+      adoptAudio({ ...parsed, name: filename, native: true }, { keepLtsa: true })
+      setView((current) => ({ ...current, startSec: 0, durationSec: Math.min(durationSec, parsed.durationSec) }))
+      setBusyMessage('')
+      await runDetectors({ projectId, fileId, durationSec: parsed.durationSec })
+    } finally {
+      setBusyMessage('')
+    }
   }, [projectId, projectFiles, adoptAudio, runDetectors])
 
   const rebuildLtsa = useCallback(async () => {
@@ -1049,8 +1072,8 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
               bins,
               freqs: Float32Array.from(job.freqs || []),
               times: Float32Array.from(job.times || []),
-              taveSec: job.time_bin_sec,
-              dfreqHz: job.freq_bin_hz,
+              taveSec: job.time_bin_sec ?? settings.tave,
+              dfreqHz: job.freq_bin_hz ?? settings.dfreq,
               minDb: -120,
               maxDb: -20,
               totalDurationSec: job.total_duration_sec,
@@ -1270,9 +1293,9 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
   }, [projectId])
 
   useEffect(() => {
-    if (projectId) loadSummary(projectId)
+    if (projectId && projectFiles.length > 0) loadSummary(projectId)
     else setSummary(null)
-  }, [projectId, loadSummary])
+  }, [projectId, projectFiles.length, loadSummary])
 
   const importAnnotations = useCallback(async (kind, file) => {
     if (!file) return
@@ -1699,6 +1722,18 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
       </div>
 
       <main className="wk-main" aria-label="Acoustic analysis workspace">
+        {(busyMessage || analysisBusy || ltsaBusy || forensicsBusy || indicesBusy) && (
+          <div className="wk-loading-bar" role="status" aria-live="polite">
+            <span className="wk-spinner" aria-hidden="true" />
+            <span>
+              {busyMessage
+                || (ltsaBusy && (ltsaMessage || 'Building deployment LTSA…'))
+                || (analysisBusy && 'Running Python DSP detectors…')
+                || (forensicsBusy && 'Running Praat voice physics…')
+                || (indicesBusy && 'Computing acoustic indices…')}
+            </span>
+          </div>
+        )}
         {preset === 'raven' && <RavenWorkspace wb={wb} />}
         {preset === 'triton' && <TritonWorkspace wb={wb} />}
         {preset === 'pamguard' && <PamguardWorkspace wb={wb} />}
@@ -1774,6 +1809,37 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
                   target="_blank" rel="noreferrer">Methods</a>
                 <ToolButton variant="primary" onClick={copyBibtex}>
                   {bibtexCopied ? 'Copied ✓' : 'Copy BibTeX'}
+                </ToolButton>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {largeFileNotice && (
+        <div className="wk-modal-backdrop" onClick={() => setLargeFileNotice(null)}>
+          <div className="wk-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="wk-panel-head">
+              <span className="wk-panel-title">Large recording detected ({largeFileNotice.sizeMb} MB)</span>
+              <button type="button" className="wk-tool" onClick={() => setLargeFileNotice(null)}>Close</button>
+            </div>
+            <div className="wk-inspector-body">
+              <p className="wk-note">
+                <code>{largeFileNotice.name}</code> ({largeFileNotice.sizeMb} MB) exceeds the 150 MB
+                in-browser decoding limit. Open its folder as a <strong>Local Deployment</strong> instead:
+                the Python backend indexes it in place with zero file copy, builds a constant-memory LTSA,
+                and streams native-rate slices instantly.
+              </p>
+              <div className="wk-modal-actions">
+                <ToolButton onClick={() => setLargeFileNotice(null)}>Cancel</ToolButton>
+                <ToolButton
+                  variant="primary"
+                  onClick={() => {
+                    setLargeFileNotice(null)
+                    setProjectDialog({ root: '', name: largeFileNotice.name.replace(/\.[^.]+$/, '') })
+                  }}
+                >
+                  Open Deployment Folder…
                 </ToolButton>
               </div>
             </div>

@@ -1871,6 +1871,7 @@ def project_soundscape_indices(project_id: str, req: ProjectIndicesRequest) -> d
             max(0.0, req.start_sec),
             max(1.0, min(300.0, req.duration_sec)),
             db_path=PROJECT_DB_PATH,
+            max_duration_sec=300.0,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
