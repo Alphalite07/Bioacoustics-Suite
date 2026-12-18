@@ -20,6 +20,8 @@ import {
   KEY_REFERENCES,
   PROJECT_AUTHOR,
   PROJECT_BIBTEX,
+  PROJECT_DOI,
+  PROJECT_DOI_URL,
   PROJECT_LICENSE,
   PROJECT_ORCID,
   PROJECT_VERSION,
@@ -1753,7 +1755,8 @@ export default function Workbench({ initialPreset = 'raven', onBackToOverview = 
               <p className="wk-note">
                 Marine and ultrasonic passive acoustic monitoring workbench by{' '}
                 <strong>{PROJECT_AUTHOR}</strong> (<code>Alphalite07</code>,{' '}
-                <a href={PROJECT_ORCID} target="_blank" rel="noreferrer">ORCID</a>).
+                <a href={PROJECT_ORCID} target="_blank" rel="noreferrer">ORCID</a>,{' '}
+                <a href={PROJECT_DOI_URL} target="_blank" rel="noreferrer">DOI: {PROJECT_DOI}</a>).
                 Released under the {PROJECT_LICENSE} license. Academic references below are
                 verified; the full library lives in <code>docs/REFERENCES.bib</code> and the
                 citation metadata in <code>CITATION.cff</code>.

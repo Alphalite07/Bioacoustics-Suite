@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { PROJECT_BIBTEX, PROJECT_ORCID, PROJECT_VERSION } from '../workbench/citations'
+import { PROJECT_BIBTEX, PROJECT_DOI, PROJECT_DOI_URL, PROJECT_ORCID, PROJECT_VERSION } from '../workbench/citations'
 
 const BASE_URL = import.meta.env.BASE_URL || '/'
 
@@ -309,7 +309,8 @@ export default function LandingPage({ onLaunchWorkbench }) {
             <div className="lp-citation-box">
               <div className="lp-citation-bar">
                 <span>
-                  Saravanan, A. (2026). <em>Bioacoustics Suite</em> (Version 1.0.0) [Computer software]. MIT License.
+                  Saravanan, A. (2026). <em>Bioacoustics Suite</em> (Version 1.0.0) [Computer software]. Zenodo.{' '}
+                  <a href={PROJECT_DOI_URL} target="_blank" rel="noreferrer">doi:{PROJECT_DOI}</a>
                 </span>
                 <button type="button" className="lp-btn lp-btn-primary lp-btn-sm" onClick={handleCopyBibtex}>
                   {copied ? 'Copied BibTeX ✓' : 'Copy BibTeX'}
@@ -320,8 +321,9 @@ export default function LandingPage({ onLaunchWorkbench }) {
   title   = {Bioacoustics Suite},
   version = {1.0.0},
   year    = {2026},
-  url     = {https://github.com/Alphalite07/Bioacoustics-Suite},
-  note    = {GitHub: Alphalite07. ORCID: https://orcid.org/0009-0009-1770-7700. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
+  doi     = {10.5281/zenodo.25373271},
+  url     = {https://doi.org/10.5281/zenodo.25373271},
+  note    = {GitHub: https://github.com/Alphalite07/Bioacoustics-Suite. ORCID: https://orcid.org/0009-0009-1770-7700. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
 }`}</code></pre>
             </div>
           </div>

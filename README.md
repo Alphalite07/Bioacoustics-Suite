@@ -7,6 +7,7 @@
 **Marine & Ultrasonic Passive Acoustic Monitoring (PAM) for 96–500 kHz hydrophone recordings, with native-rate analysis, multi-file deployment workspaces, and reproducible research outputs.** Terrestrial/Avian presets and optional multimodal audio–video sync are available alongside the core workflow.
 
 [![Version](https://img.shields.io/badge/Version-v1.0-6D28D9?style=flat-square)](CITATION.cff)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25373271.svg)](https://doi.org/10.5281/zenodo.25373271)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-0EA5E9?style=flat-square)](https://alphalite07.github.io/Bioacoustics-Suite/)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI_%2B_WebSocket-009688?style=flat-square&logo=fastapi&logoColor=white)](bioacoustics/api.py)
@@ -179,7 +180,7 @@ Keyboard shortcuts in the workstation: **← / →** step through the selected i
 | [docs/REPRODUCIBILITY.md](docs/REPRODUCIBILITY.md) | Examiner guide: environment, validation proof, public dataset download, real-data evaluation and bundle verification |
 | [docs/REFERENCES.bib](docs/REFERENCES.bib) | BibTeX library for every reference used by the project |
 | [CITATION.cff](CITATION.cff) | Software citation metadata and upstream references |
-| [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) | Release notes for v1.0 with validation summary and Zenodo DOI placeholder |
+| [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) | Release notes for v1.0 with validation summary and Zenodo DOI |
 | [CHANGELOG.md](CHANGELOG.md) | Release history for v1.0 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Dev setup, checks, and how to add a detector or preset |
 
@@ -391,6 +392,7 @@ The suite runs offline with no model-weight downloads. The live count is on the 
 ## How to Cite
 
 If you use Bioacoustics Suite in a thesis or paper, cite the software release
+(`doi:10.5281/zenodo.25373271`, [https://doi.org/10.5281/zenodo.25373271](https://doi.org/10.5281/zenodo.25373271))
 and the methods it implements. The BibTeX entry below is also in
 [`docs/REFERENCES.bib`](docs/REFERENCES.bib) as `saravanan2026bioacoustics`.
 
@@ -400,8 +402,9 @@ and the methods it implements. The BibTeX entry below is also in
   title   = {Bioacoustics Suite},
   version = {1.0.0},
   year    = {2026},
-  url     = {https://github.com/Alphalite07/Bioacoustics-Suite},
-  note    = {GitHub: Alphalite07. ORCID: https://orcid.org/0009-0009-1770-7700. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
+  doi     = {10.5281/zenodo.25373271},
+  url     = {https://doi.org/10.5281/zenodo.25373271},
+  note    = {GitHub: https://github.com/Alphalite07/Bioacoustics-Suite. ORCID: https://orcid.org/0009-0009-1770-7700. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
 }
 ```
 

@@ -3,6 +3,7 @@ message: "If you use Bioacoustics Suite in your research, please cite this softw
 title: "Bioacoustics Suite"
 type: software
 version: "1.0.0"
+doi: "10.5281/zenodo.25373271"
 date-released: "2026-12-18"
 abstract: "Marine and ultrasonic passive acoustic monitoring workbench with a five-preset Canvas 2D UI, native-rate (96-500 kHz) analysis, Triton-style LTSA, PAMGuard-style detectors, Praat forensics, acoustic indices, reproducible thesis export bundles and deterministic physical validation proofs."
 authors:

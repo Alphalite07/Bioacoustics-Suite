@@ -129,9 +129,17 @@ def test_live_fullstack_workbench_e2e(tmp_path):
             # 4. Run Praat forensics + Acoustic indices in AI & Forensics preset
             page.locator(".wk-preset", has_text="AI & Forensics").click()
             page.wait_for_timeout(300)
-            page.get_by_role("button", name="Run on selection").click()
+            with page.expect_response(
+                lambda r: "/api/analyze/forensics" in r.url and r.status == 200,
+                timeout=30000,
+            ):
+                page.get_by_role("button", name="Run on selection").click()
             page.wait_for_function("() => document.body.innerText.includes('HNR')", timeout=20000)
-            page.get_by_role("button", name="Run 60 s").click()
+            with page.expect_response(
+                lambda r: "/api/indices" in r.url and r.status == 200,
+                timeout=30000,
+            ):
+                page.get_by_role("button", name="Run 60 s").click()
             page.wait_for_function("() => document.body.innerText.includes('NDSI')", timeout=20000)
 
             # 5. Open Help -> About & Citations modal (verify ORCID + Copy BibTeX)

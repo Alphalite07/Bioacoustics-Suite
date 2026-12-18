@@ -3,7 +3,7 @@
 **Release:** `v1.0` (`1.0.0`) · **Date:** 2026-12-18 · **License:** MIT  
 **Author & Maintainer:** Anbu Saravanan ([Alphalite07](https://github.com/Alphalite07) · [ORCID: 0009-0009-1770-7700](https://orcid.org/0009-0009-1770-7700))  
 **Live Website & Interactive Demo:** [https://alphalite07.github.io/Bioacoustics-Suite/](https://alphalite07.github.io/Bioacoustics-Suite/)  
-**Archive DOI:** [![DOI](https://zenodo.org/badge/DOI/[ZENODO_DOI_HERE].svg)](https://doi.org/[ZENODO_DOI_HERE]) *(replace `[ZENODO_DOI_HERE]` with the minted `10.5281/zenodo.XXXXXXX` DOI after GitHub → Zenodo archives `v1.0`)*
+**Archive DOI:** [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25373271.svg)](https://doi.org/10.5281/zenodo.25373271) (`10.5281/zenodo.25373271`)
 
 ---
 
@@ -103,7 +103,8 @@ docker compose up --build
   title   = {Bioacoustics Suite},
   version = {1.0.0},
   year    = {2026},
-  url     = {https://github.com/Alphalite07/Bioacoustics-Suite},
-  note    = {GitHub: Alphalite07. ORCID: https://orcid.org/0009-0009-1770-7700. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
+  doi     = {10.5281/zenodo.25373271},
+  url     = {https://doi.org/10.5281/zenodo.25373271},
+  note    = {GitHub: https://github.com/Alphalite07/Bioacoustics-Suite. ORCID: https://orcid.org/0009-0009-1770-7700. MIT license. Marine and ultrasonic passive acoustic monitoring workbench.}
 }
 ```
