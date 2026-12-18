@@ -22,7 +22,9 @@ All notable changes to Bioacoustics Suite are recorded here. The format follows
 - **Triton LTSA & Deployment Workspace**: SQLite-backed multi-file indexing in
   place (`WAL` journal mode, `busy_timeout=5000`), constant-memory LTSA, `.tf`
   transfer-function calibration, `GET /api/projects/{id}/summary` Deployment
-  Activity Timeline, and Remora soundscape/impulse tools.
+  Activity Timeline, Remora soundscape/impulse tools, and automatic 4 MB chunked
+  streaming (`POST /api/audio/open-large`) so 500 MB–2 GB+ WAV/FLAC files open
+  directly from **Open audio** with live upload/LTSA progress and lazy slicing.
 - **PAMGuard & Praat Analytics**: TKEO adaptive-MAD click detector, feeding buzz
   flagging (`ICI <= 12 ms`), ROCCA whistle contour tracking with stationary
   narrowband tone rejection, Generalized Power-Law (GPL) detector, GCC-PHAT

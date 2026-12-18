@@ -34,7 +34,7 @@ Bioacoustics researchers normally have to juggle **5 separate tools**: MATLAB fo
 
 - **Marine & ultrasonic first** — inspect 96–500 kHz recordings without implicit downsampling; choose Terrestrial or Avian presets where appropriate.
 - **Zero MATLAB required** — launch as a Windows `.exe`, desktop window, local web studio, or Docker service.
-- **Upload audio once (`sr=None` preserved)** — analyze ultrasonic **96–500 kHz** hydrophone recordings or **44.1 kHz** avian/wildlife audio across every tool automatically without re-uploading per tab.
+- **Upload audio once (`sr=None` preserved, 500 MB–2 GB+ streaming)** — analyze ultrasonic **96–500 kHz** hydrophone recordings or **44.1 kHz** avian/wildlife audio across every tool automatically without re-uploading per tab; files over 150 MB automatically stream in 4 MB chunks with live progress, constant-memory LTSA construction, and lazy native-rate slicing.
 - **Built-in interactive demos** — test the workbench in seconds with the built-in **96 kHz Dolphin Encounter** and **Avian Song** generators, then switch between the five workbench presets.
 - **Interoperable annotation exchange** — import existing Raven Pro `.txt` selection tables and Praat `.TextGrid` files, edit them on the canvas, and export them back with a run manifest.
 
